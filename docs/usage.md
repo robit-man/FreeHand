@@ -3,11 +3,12 @@
 ## Commands
 
 ```bash
-freehand login            # Continue with ChatGPT: requests count toward your ChatGPT plan (Plus or Pro)
-freehand login anthropic  # or save an API key instead (also: login openai); it is asked for, never an argument
 freehand status           # which credentials are there
 cd your/project
-freehand                  # interactive session in this directory
+freehand                  # interactive session, using local Ollama by default
+freehand login --default  # switch to a ChatGPT plan (Plus or Pro)
+freehand login anthropic --default  # switch to Anthropic and save an API key
+freehand login ollama     # switch back to the local Ollama connection
 freehand -c               # continue the last session here (--resume to pick one)
 freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
 freehand -p "..." --json  # headless with one JSON event per line on stdout
@@ -28,17 +29,19 @@ freehand gc               # reclaim disk space under ~/.freehand (--days 30, --d
 freehand update           # upgrade with whichever tool installed Freehand
 ```
 
-Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the one saved with
-`freehand login openai`. With nothing to sign in with, an interactive session opens on the choices (continue with
-ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends nothing
-until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings the same
-list back at any time.
+When no connection is configured, start Ollama locally and run `freehand`. The terminal lists the models Ollama
+has installed and saves your selection for new sessions. Use `/model` to change it. Headless runs use the saved
+model or the ID you pass with `--model`.
+
+For an OpenAI Responses connection, Freehand can use a ChatGPT sign-in or an OpenAI API key. `/login` opens the
+sign-in options. Freehand saves a pasted key in `~/.freehand/auth.json`.
 
 ## Providers
 
 | Provider | Flag | Credentials |
 |---|---|---|
-| OpenAI Responses (default) | none | `freehand login` (ChatGPT plan), `freehand login openai` or `OPENAI_API_KEY` |
+| Ollama (default) | none | none for local Ollama |
+| OpenAI Responses | `--provider openai-responses` | ChatGPT sign-in or `OPENAI_API_KEY` |
 | Anthropic Messages | `--provider anthropic` | `freehand login anthropic` or `ANTHROPIC_API_KEY` |
 | OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
 

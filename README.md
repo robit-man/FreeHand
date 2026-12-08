@@ -5,225 +5,123 @@
   </picture>
 </p>
 
-<p align="center">
-  <a href="https://microsoft.github.io/FreeHand/"><img alt="Project Page" src="https://img.shields.io/badge/project_page-FreeHand-FF8A2A?style=for-the-badge&labelColor=0B0B0C"></a>
-  <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="https://pypi.org/project/freehand-ai/"><img alt="PyPI" src="https://img.shields.io/pypi/v/freehand-ai?style=for-the-badge&logo=pypi&logoColor=white&labelColor=0B0B0C&color=0E9FD8"></a>
-  <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
-</p>
-
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a></p>
-
 # Freehand
 
-<!-- agentopt-series-line:start -->
-> 🧭 **Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
-<!-- agentopt-series-line:end -->
+Freehand is a coding agent for your terminal. Run `freehand` in a project and choose one of the models available
+from your local Ollama server. The model gets a shell and manages its own context. You can interrupt a turn,
+resume a session, or open the same conversation in a browser.
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/weekly?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-</p>
+[![npm version](https://img.shields.io/npm/v/freehand-local)](https://www.npmjs.com/package/freehand-local)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**An agent harness that leaves the decisions to the model.**
-
-Freehand gives a frontier model a runtime description of about 200 words, one `bash` tool, and control over its own
-context. Against Codex, Claude Code, Gemini CLI, OpenCode, Pi and DeepSeek Harness, on five benchmarks with three model
-families, it scored highest and cost least in every setting we ran, and it was fastest on average.
-
-**Use it with a frontier model.** Freehand leaves the decisions to the model, so it pays off when the model can make
-them well: with weaker models, traditional harnesses still do better ([Results](#results)).
-
-[Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) · [Gateways](docs/gateway.md) ·
-[Benchmarks](docs/benchmarks.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md)
-
-> Alpha. **Freehand has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
-> container or VM for code you do not trust ([how](docs/container.md)), and read the
-> [security model](docs/security.md).
-
-<p align="center">
-  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand versus first-party harnesses, OpenCode, Pi and DeepSeek Harness, averaged over five benchmarks with GPT-6-astra and Claude Opus 5.5: best mean score (63.2%), lowest mean cost per task ($3.23) and fastest mean normalized time per task (31.7 minutes).">
-</p>
-
-## News
-
-- **[2026.12]** 📄 Released the [Freehand paper](https://arxiv.org/abs/2612.02442) and open-sourced `freehand-ai` on [PyPI](https://pypi.org/project/freehand-ai/).
+[Quick install](#install) · [First session](#quick-start) · [Model providers](#model-providers) ·
+[Browser and desktop](#browser-and-desktop) · [Security](#security) · [Development](#development)
 
 ## Install
 
-Supported platforms: **macOS and Linux**. The CLI and web interface also run in Linux under WSL2.
-**Native Windows: coming soon.** Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
-see [desktop/README.md](desktop/README.md) for build details.
+Install Node.js with npm, uv, and Ollama on macOS or Linux. The Linux CLI also runs under WSL2. Native Windows
+support is coming soon. [uv installation](https://docs.astral.sh/uv/getting-started/installation/) ·
+[Ollama installation](https://ollama.com/download)
 
-On macOS or Linux:
-
-```bash
-curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
+```sh
+npm install -g freehand-local
 ```
 
-Or install from [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
+The npm package includes the Freehand Python wheel. On first launch, uv prepares its Python 3.12 environment.
+To upgrade the npm installation, run `npm install -g freehand-local@latest`.
 
-```bash
-pip install freehand-ai
-# or: uv tool install freehand-ai
-```
-
-The script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own Python 3.12. If you
-already have uv, the same thing is `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
-`freehand update` upgrades the uv tool installation. To work on Freehand itself, see [Development](#development).
+To install from this checkout instead, run `uv tool install --reinstall .` in the repository root.
 
 ## Quick start
 
-### Terminal
+1. Start the Ollama app or run `ollama serve`. Run `ollama list` to see which models are installed. Pull a model
+   with `ollama pull MODEL` if needed. For coding tasks, choose one that supports tools.
+   [Ollama models](https://ollama.com/search?c=tools)
+2. Start Freehand in your project directory.
 
-```bash
-freehand login            # Continue with ChatGPT (Plus or Pro); or an API key: freehand login openai | anthropic
-cd your/project
-freehand                  # interactive session in this directory
-freehand -c               # continue the last session here
-freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
-freehand web              # the same sessions in a browser window
-```
+   ```sh
+   cd your/project
+   freehand
+   ```
 
-Every command, key, slash command and setting is in [docs/usage.md](docs/usage.md) and
-[docs/config.md](docs/config.md).
+3. Choose whether to trust the folder, then select a model. Freehand saves your choice for new sessions. Use
+   `/model` or Alt+P to switch models from inside the session.
 
-### Desktop app (beta)
+Freehand uses Ollama at `http://localhost:11434/v1` when there is no configured connection. Ollama needs no API
+key for this connection. `freehand login ollama` switches new sessions back to Ollama after you use another provider.
 
-<p align="center">
-  <img src="docs/assets/desktop-demo.webp" width="900" alt="The Freehand desktop app opens with its animated logo. In the textkit project, the request 'Add a word_count function to textkit.py, with tests.' GPT-6-astra reads the code, adds the function and seven tests, runs them, and reports that all 12 tests pass.">
-  <br>
-  <sub>GPT-6-astra in the desktop app, from launch. The model's 22 seconds of work play at 2× speed.</sub>
-</p>
-
-The desktop app is optional. It puts files, changes, Git and a terminal next to the conversation, and shares its
-sessions and settings with the terminal, so a session started in one continues in the other.
-
-Unsigned preview installers (macOS Apple Silicon `.dmg`/`.zip` and Linux `.AppImage`, `.deb` and `.rpm`) are
-available on [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Because signed and notarized macOS
-builds are not published yet, drag **Freehand.app** into **Applications** and clear the quarantine attribute once
-before opening:
-
-```bash
-xattr -cr /Applications/Freehand.app
-```
-
-Or build it from source (Node 22.12 or later, and `freehand` from [Install](#install)):
-
-```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
-```
-
-Sign in from the app, or with `freehand login`. More in [desktop/README.md](desktop/README.md),
-[docs/web-ui.md](docs/web-ui.md) and [docs/workbench.md](docs/workbench.md).
-
-## The idea
-
-https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
-
-The Bitter Lesson holds that knowledge built into AI systems helps at first and is eventually outgrown by general
-methods. Mainstream harnesses build in a great deal: prompts prescribe how to approach a task, tool suites and
-timeouts fix how to act, and threshold compaction decides what to remember, all before the model has seen the task.
-For weaker models these presets are a crutch; for frontier models they become a cage. Freehand follows one rule:
-**give the model a shell, its own memory, and a meter, and let it decide everything else.**
-
-<p align="center">
-  <img src="docs/assets/harness-overview.png" width="900"
-       alt="Mainstream harnesses (Codex, Claude Code, Gemini CLI, OpenCode, Pi) give the model detailed instructions, 20+ preset tools, runtime reminders and auto-compaction at a fixed threshold. Freehand gives it a runtime description of about 200 words and one bash tool with model-set timeouts, and the model prunes its own history.">
-</p>
-
-| Decision | Typical harness | Freehand |
-|---|---|---|
-| How to approach the task (strategy) | rules, workflows and reminders in a long system prompt | a purely descriptive runtime prompt, with no rules |
-| What tools to use (execution) | dozens of pre-designed tools | one `bash` tool, from which the model builds what the task needs |
-| How long a command runs (execution) | fixed timeouts and poll intervals | the model sets each command's timeout and can run jobs detached |
-| What stays in context (memory) | automatic compaction at a fixed threshold | the model manages its own context at runtime |
-
-Automatic compaction is still available as an option and is off by default. If you prefer it, turn it on in
-**Settings → Context** or in `config.json`; see [docs/config.md](docs/config.md#optional-context-compaction).
-Its implementation is adapted from [pi](https://github.com/badlogic/pi-mono).
-
-Before the task begins the model sees about 0.35K tokens and one tool. After every turn it also sees its own meter:
-context size, tokens (with the cached share), cost and elapsed time.
-
-The model-facing side stays this small on purpose. The human-facing side is complete: the desktop app (beta), a
-browser interface (`freehand web`) and a terminal interface, with streaming Markdown, interrupt, sessions and resume,
-per-turn undo, model switching, cost and context display, and HTML export.
-[`freehand acp`](docs/acp.md) also exposes the same agent over ACP v1 for editors and other local clients.
-
-## Results
-
-Across 11 settings (five benchmarks with GPT-6-astra, Claude Opus 5.5 and Gemini 4 Carbon), Freehand had the highest
-score and the lowest cost in every one, and the shortest mean time per task. Against the first-party harnesses it
-scored 5.1 points higher at 49% lower cost, and it also beat OpenCode, Pi, DeepSeek Harness and the bash-only
-mini-swe-agent. In a controlled side-by-side rerun on the same machines and API endpoints, each of the other harnesses
-took 17–62% longer.
-
-| Benchmark | Model | Freehand (score · cost per task) | First-party harness (score · cost per task) |
-|---|---|---|---|
-| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.12** | Codex 54.6% · $5.88 |
-| | Claude Opus 5.5 | **61.9%** · **$3.38** | Claude Code 54.9% · $4.91 |
-| | Gemini 4 Carbon | **57.1%** · **$8.76** | Gemini CLI 49.5% · $13.72 |
-| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$7.71** | Codex 58.1% · $12.99 |
-| | Claude Opus 5.5 | **55.2%** · **$8.16** | Claude Code 54.3% · $12.86 |
-| Agents' Last Exam | GPT-6-astra | **67.5%** · **$1.92** | Codex 63.6% · $4.45 |
-| | Claude Opus 5.5 | **66.5%** · **$1.16** | Claude Code 62.2% · $2.29 |
-| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$3.96** | Codex 68.3% · $14.94 |
-| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $7.49 |
-| AutomationBench | GPT-6-astra | **49.5%** · **$0.56** | Codex 44.8% · $0.89 |
-| | Claude Opus 5.5 | **54.4%** · **$0.19** | Claude Code 47.9% · $0.27 |
-
-With lower-tier models the order reverses. On Terminal-Bench 4 the first-party harness scores higher with GPT-6 Sol
-(Codex 34.9% vs. 29.2%), Claude Sonnet 5.5 (Claude Code 41.6% vs. 34.9%) and DeepSeek V4.1 Flash (DeepSeek Harness
-28.9% vs. 23.8%). Freehand is built for frontier models; with a smaller model, that model's first-party harness may
-serve you better.
-
-The other baselines, ablations and analysis are in the paper; [docs/benchmarks.md](docs/benchmarks.md) shows how to
-run the benchmarks with Freehand.
-
-## Models and providers
-
-| Provider | How to sign in |
+| Command | What it does |
 |---|---|
-| OpenAI (default) | `freehand login`, with a ChatGPT Plus or Pro plan, or `freehand login openai` with an API key |
-| Anthropic | `freehand login anthropic`, then `freehand --provider anthropic` |
-| GitHub Copilot (experimental) | [Install the optional SDK](docs/copilot.md), then `freehand login copilot` |
-| Amazon Bedrock | `freehand login bedrock` (Claude) or `freehand login bedrock-openai`, with a Bedrock API key and a region |
-| Azure OpenAI, Claude in Microsoft Foundry | `freehand login azure` or `freehand login azure-claude`, with an API key, the resource and the deployment |
-| Google Vertex AI | `pip install 'freehand-ai[vertex]'` and `gcloud auth application-default login`, then `freehand login vertex` (Gemini) or `freehand login vertex-claude`, with the project |
-| Any OpenAI-compatible Chat Completions API | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
-| A gateway such as LiteLLM, for GPT, Claude and Gemini behind one key | [docs/gateway.md](docs/gateway.md) |
+| `freehand models` | List models from the active connection |
+| `freehand --model MODEL` | Start a session using a specific model |
+| `freehand -p "summarize this project"` | Run one task with the saved model and print the reply to stdout |
+| `freehand -c` | Continue the latest session in this directory |
+| `freehand --resume` | Pick a saved session |
+| `freehand web` | Open the browser interface |
 
-`/model` switches the model, and the provider with it, in a running session.
+Pass `--model MODEL` with `-p` if you have yet to save a model. [Commands and keyboard shortcuts](docs/usage.md)
+
+## Model providers
+
+| Connection | How to use it |
+|---|---|
+| Ollama (default) | `freehand`, or `freehand login ollama` to switch back |
+| ChatGPT plan | `freehand login --default` |
+| OpenAI API key | `freehand login openai --default` |
+| Anthropic API key | `freehand login anthropic --default` |
+| GitHub Copilot | Install the SDK and run `freehand login copilot --default`. [Copilot setup](docs/copilot.md) |
+| OpenAI-compatible service | Set the endpoint and model in Settings. [Gateway setup](docs/gateway.md) |
+
+Connections and model settings are shared across the terminal, web, and desktop. For Amazon Bedrock, Azure, Vertex
+AI, and other services, see the full provider setup. [Configuration](docs/config.md) · [Usage](docs/usage.md#providers)
+
+## Browser and desktop
+
+Run `freehand web` to open the browser interface. It includes files, changes, a terminal, and model settings.
+In Settings, you can configure new connections and change the one used for new conversations.
+[Web UI](docs/web-ui.md) · [Workbench](docs/workbench.md)
+
+<p align="center">
+  <img src="docs/assets/desktop-demo.webp" width="900" alt="A coding session and file changes in Freehand desktop.">
+</p>
+
+The desktop app is in beta. See the desktop guide for preview installers and how to build it with Node 22.12 or
+later. [Desktop](desktop/README.md)
 
 ## Security
 
-Freehand is a local tool that acts with your permissions. It has no sandbox and no approval prompt: you draw the
-boundary around Freehand, and inside it every decision is the model's.
+Freehand runs shell commands with your account's permissions. Use a container or VM when working with code you do
+not trust. Freehand loads project `AGENTS.md` files and project skills after you trust the folder.
+[Security model](docs/security.md) · [Containers](docs/container.md)
 
-- Commands run as you, with your files, network, credentials and environment variables.
-- For code you do not trust, use a container or VM: [docs/container.md](docs/container.md).
-- Repository content is untrusted input. `AGENTS.md` and project skills load only in folders you have trusted.
-- No telemetry. Freehand talks only to the model service and MCP servers you configure (in the web and desktop
-  interfaces, public web links in replies also load site favicons from Google's favicon service; see
-  [docs/security.md](docs/security.md)).
+## The idea
 
-The full model, including undo, local files and the browser interface, is in [docs/security.md](docs/security.md). To
-report a vulnerability, see [SECURITY.md](SECURITY.md).
+Freehand gives the model a short runtime description and one `bash` tool. The model chooses how to approach the
+task, run commands, and manage its context. The interface shows token use, cost where available, and elapsed time.
+You can keep sessions, export conversations, and rewind to an earlier turn. [ACP for editors](docs/acp.md)
+
+## Upstream benchmarks
+
+The upstream Freehand paper reports benchmark results with GPT-6-astra, Claude Opus 5.5, and Gemini 4 Carbon. The
+study found the harness scored highest and cost least in the reported settings with those models. Performance
+varied with smaller models. [Paper](https://arxiv.org/abs/2612.02442) ·
+[Benchmark reproduction](docs/benchmarks.md)
+
+<p align="center">
+  <img src="docs/assets/readme-header-benchmarks.png" alt="Upstream Freehand benchmark scores, costs, and task times.">
+</p>
 
 ## Development
 
-```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand
+```sh
 uv sync --extra dev
-uv run pyflakes src tests
-uv run pytest -q
+uv run freehand
+uv run pyflakes src tests .github/scripts
+uv run --no-sync python .github/scripts/ci.py parallel --shards 3 -- uv run --no-sync pytest -q --suite=core
 ```
 
-The code layout and the rules for a change are in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+To build the npm tarball, run `python3 scripts/build-npm.py` with uv and npm on your PATH. The tarball in `dist/`
+contains the wheel built from the checkout. [Contributing](CONTRIBUTING.md) · [Repository instructions](AGENTS.md)
 
 <!-- agentopt-series:start -->
 ## 🧭 AgentOpt Series
@@ -242,9 +140,6 @@ Freehand is part of the **AgentOpt** series from Microsoft Research. Each projec
 More AgentOpt projects are on the way. Overview: [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
 <!-- agentopt-series:end -->
 
-## Contributing
-
-This project welcomes contributions and suggestions. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Citation
 

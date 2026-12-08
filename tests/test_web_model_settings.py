@@ -419,7 +419,7 @@ def test_add_edit_discover_and_switch_independent_connections(client, chrome_pag
     click(chrome_page, "Save")
     chrome_page.wait_for("!document.querySelector('[aria-label=\"Available models\"]')")
     click(chrome_page, "Make default", "[data-section=models] .connection-row.selected")
-    chrome_page.wait_for("document.querySelector('.svc-current')?.textContent.includes('Ollama (local)')")
+    chrome_page.wait_for("document.querySelector('.svc-current.selected')?.textContent.includes('Ollama (local)')")
     assert session.read_settings()["model"] == "local-b"
     pick(chrome_page, work)
     wait_editor(chrome_page, "Work DeepSeek")

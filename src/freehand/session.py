@@ -55,6 +55,8 @@ PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that e
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
 SERVICES: dict[str, dict[str, Any]] = {
+    "ollama": {"label": "Ollama (local)", "provider": providers.CHAT,
+               "api_base": "http://localhost:11434/v1", "auth": "none"},
     "openai": {"label": "OpenAI", "provider": providers.RESPONSES, "api_key_env": "OPENAI_API_KEY"},
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
@@ -191,6 +193,19 @@ def load_settings() -> dict[str, Any]:
         return {}
 
 
+def with_default_connection(settings: dict[str, Any]) -> dict[str, Any]:
+    # Older files could configure the implicit OpenAI connection without naming its provider.
+    if any(settings.get(k) for k in ("provider", "api_base", "auth", "api_key_env", "gateway", "model",
+                                      "active_connection")):
+        return settings
+    return {**settings, "provider": providers.CHAT, **service_settings("ollama")}
+
+
+def uses_ollama(config: dict[str, Any]) -> bool:
+    return (config.get("provider") == providers.CHAT and not config.get("gateway")
+            and str(config.get("api_base") or "").rstrip("/") == SERVICES["ollama"]["api_base"])
+
+
 def gateway() -> dict[str, Any] | None:
     """The "gateway" setting: one service that serves GPT through the Responses API and Claude through the Messages
     API with one key (such as LiteLLM), e.g. {"api_base": "http://127.0.0.1:4000/v1", "api_key_env": "..."}.
@@ -304,7 +319,7 @@ def save_setting(key: str, value: Any) -> None:
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
     """A model selected in an older connection must not overwrite a different new-session default."""
     with _settings_lock():
-        data = read_settings()
+        data = with_default_connection(read_settings())
         if data.get("active_connection") and config.get("connection_id") != data["active_connection"]:
             return
         if config.get("gateway") != data.get("gateway"):
@@ -530,16 +545,19 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
 
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
+    overrides = overrides or {}
     settings = load_settings()
+    if not any(overrides.get(k) for k in ("provider", "api_base", "api_key_env")):
+        settings = with_default_connection(settings)
     gw = settings.get("gateway")
     gw = gw if isinstance(gw, dict) and gw.get("api_base") else None
-    if (overrides or {}).get("provider"):
+    if overrides.get("provider"):
         gw = None
     route = None
     if gw:
-        model = str((overrides or {}).get("model") or settings.get("model") or DEFAULT_MODEL)
+        model = str(overrides.get("model") or settings.get("model") or DEFAULT_MODEL)
         route = {"model": model, **gateway_route(model, gw)}
-    name = ((route or {}).get("provider") or (overrides or {}).get("provider")
+    name = ((route or {}).get("provider") or overrides.get("provider")
             or settings.get("provider") or providers.RESPONSES)
     prov = providers.get(name)
     config: dict[str, Any] = {"provider": name, "model": DEFAULT_MODELS.get(name),
@@ -549,6 +567,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     if prov.api_base:
         config["api_base"] = prov.api_base
     same = bool(route) or (settings.get("provider") or providers.RESPONSES) == name
+    if uses_ollama(settings) and overrides.get("api_base"):
+        same = uses_ollama({**settings, **overrides})
     config.update({k: v for k, v in settings.items() if k in USER_SETTINGS and (same or k not in PROVIDER_SETTINGS)})
     config.update(route or {})
     if interactive:
@@ -557,12 +577,12 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config.setdefault("progress_updates", True)
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
-    config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
+    config["model_defaults"] = {k: overrides.get(k, config.get(k)) for k in
                                 ("reasoning_effort", "context_window", "max_output_tokens",
                                  "request_extra", "service_tier")}
-    model = str((overrides or {}).get("model") or config.get("model") or "")
+    model = str(overrides.get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
-    config.update(overrides or {})
+    config.update(overrides)
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
     config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     return config

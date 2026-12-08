@@ -44,7 +44,7 @@ def identity(config: dict) -> tuple:
 
 def materialize(settings: dict) -> dict:
     """Migration happens only on an explicit write; merely opening Settings changes no files."""
-    data = deepcopy(settings)
+    data = deepcopy(session.with_default_connection(settings))
     profiles = data.setdefault("connections", {})
     require(isinstance(profiles, dict) and len(profiles) <= 100, "Invalid connection profiles.")
     require(all(isinstance(cid, str) and isinstance(p, dict) and isinstance(p.get("name"), str)
@@ -145,8 +145,6 @@ def overview() -> dict:
         {"id": "copilot", "name": "GitHub Copilot", "config": {"provider": providers.COPILOT, "auth": "auto"}},
         {"id": "chatgpt", "name": "ChatGPT sign-in", "config": {"provider": providers.RESPONSES,
          "auth": "chatgpt"}},
-        {"id": "ollama", "name": "Ollama (local)", "config": {"provider": providers.CHAT,
-         "api_base": "http://localhost:11434/v1", "auth": "none"}},
         {"id": "lmstudio", "name": "LM Studio (local)", "config": {"provider": providers.CHAT,
          "api_base": "http://localhost:1234/v1", "auth": "none"}},
     ]

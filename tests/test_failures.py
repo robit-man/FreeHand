@@ -103,7 +103,7 @@ def test_no_answer_at_all_says_so_without_a_python_repr(tmp_path):
 
 def test_headless_errors_go_to_stderr_and_json_still_ends_with_a_result(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["-p", "hi", "--json"]) == 2                       # no credentials: nothing is sent
+    assert cli.main(["--provider", "openai-responses", "-p", "hi", "--json"]) == 2
     last = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert last["type"] == "result" and last["status"] == "error" and "OPENAI_API_KEY" in last["summary"]
     server, url = serve(failing(401, {"error": {"message": "bad key"}}, []))

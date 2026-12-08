@@ -106,7 +106,8 @@ def test_the_spectrum_is_for_the_mark_and_the_context_bar_is_one_calm_colour():
 
 def test_the_welcome_is_the_logos_f_the_name_and_the_slogan(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-in-the-environment")
-    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+    d = session.create(tmp_path, interactive=True, overrides={"provider": providers.RESPONSES})
+    app = ui.Interactive(d, tmp_path, pt_output=DummyOutput())
     buf = io.StringIO()
     app.print_banner(Console(file=buf, force_terminal=False, width=80))
     lines = buf.getvalue().splitlines()
@@ -361,7 +362,7 @@ def test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     work = tmp_path / "work"
     work.mkdir()
-    first = session.create(work, interactive=True)
+    first = session.create(work, interactive=True, overrides={"provider": providers.RESPONSES})
     drv = Session(first, work)
     drv.asked("Set up Freehand")
     drv.send("\x1b[B\x1b[B\r")                                    # Paste an Anthropic API key
@@ -386,7 +387,7 @@ def test_a_first_start_can_pick_a_service_like_deepseek_and_the_session_uses_it(
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     work = tmp_path / "work"
     work.mkdir()
-    drv = Session(session.create(work, interactive=True), work)
+    drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
     drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
     drv.asked("Which service?")
@@ -407,7 +408,7 @@ def test_a_first_start_can_pick_amazon_bedrock_and_name_its_region(tmp_path, iso
         monkeypatch.delenv(name, raising=False)
     work = tmp_path / "work"
     work.mkdir()
-    drv = Session(session.create(work, interactive=True), work)
+    drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
     drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
     drv.asked("Which service?")
@@ -430,7 +431,7 @@ def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deploymen
     monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
     work = tmp_path / "work"
     work.mkdir()
-    drv = Session(session.create(work, interactive=True), work)
+    drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
     drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
     drv.asked("Which service?")
@@ -460,7 +461,7 @@ def test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for(tmp_
     monkeypatch.setattr("freehand.runtime.auth.google_installed", lambda: True)
     work = tmp_path / "work"
     work.mkdir()
-    drv = Session(session.create(work, interactive=True), work)
+    drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
     drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
     drv.asked("Which service?")
@@ -488,7 +489,7 @@ def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_bac
     monkeypatch.setattr(ui.tui, "copy_to_clipboard", lambda text, output: copied.append(text))
     monkeypatch.setenv("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.3 22")
     copied = []
-    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
+    drv = Session(session.create(tmp_path, interactive=True, overrides={"provider": providers.RESPONSES}), tmp_path)
     drv.asked("Set up Freehand")
     drv.send("\r")                                                # Continue with ChatGPT
     said(drv, "Sign-in failed")
@@ -503,7 +504,7 @@ def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_bac
 
 def test_login_lists_the_ways_and_esc_leaves_everything_as_it_was(tmp_path, isolated_home, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
+    drv = Session(session.create(tmp_path, interactive=True, overrides={"provider": providers.RESPONSES}), tmp_path)
     drv.asked("Set up Freehand")
     drv.send("\x1b")                                              # not now
     drv.back()
@@ -529,6 +530,7 @@ def test_login_lists_the_ways_and_esc_leaves_everything_as_it_was(tmp_path, isol
 def test_a_second_key_asks_before_it_changes_the_provider_of_new_sessions(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     auth.Store().set_api_key("OPENAI_API_KEY", "sk-openai")
+    session.save_setting("provider", providers.RESPONSES)
     drv = Session(session.create(tmp_path, interactive=True), tmp_path)
     drv.back()                                                    # there is a key: no question at the start
     drv.send("/login\r")
@@ -539,7 +541,8 @@ def test_a_second_key_asks_before_it_changes_the_provider_of_new_sessions(tmp_pa
     drv.asked("Use Anthropic for new sessions?")
     drv.send("\x1b[B\r")                                          # No
     drv.back()
-    assert providers.api_key("ANTHROPIC_API_KEY") == "sk-ant-second" and "provider" not in session.load_settings()
+    assert providers.api_key("ANTHROPIC_API_KEY") == "sk-ant-second"
+    assert session.load_settings()["provider"] == providers.RESPONSES
     assert drv.app.agent.cfg["provider"] == "openai-responses"
     drv.quit()
 
@@ -549,7 +552,7 @@ def test_logout_removes_the_one_credential_or_asks_which(tmp_path, monkeypatch):
     store = auth.Store()
     store.set_api_key("OPENAI_API_KEY", "sk-openai")
     store.set_api_key("ANTHROPIC_API_KEY", "sk-ant")
-    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
+    drv = Session(session.create(tmp_path, interactive=True, overrides={"provider": providers.RESPONSES}), tmp_path)
     drv.back()
     drv.send("/logout\r")
     drv.asked("Remove which credential?")

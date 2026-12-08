@@ -29,6 +29,12 @@ class _Server:
             def log_message(self, *a):
                 pass
 
+            def do_GET(self):
+                if self.path == "/v1/models" and hasattr(srv, "models"):
+                    send_json(self, 200, {"data": [{"id": model} for model in srv.models]})
+                else:
+                    self.send_error(404)
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 srv.requests.append(body)

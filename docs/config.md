@@ -25,13 +25,13 @@ replaced by defaults and never written over.
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
-| `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
+| `provider` | `openai-chat`, `openai-responses`, `anthropic`, `copilot` | `openai-chat` | API for new sessions |
+| `model` | a model name | chosen from Ollama on first run | written by `/model` |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
-| `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
+| `api_base` | a URL | `http://localhost:11434/v1` for Ollama | model API endpoint, including any version path |
 | `api_key_env` | a variable name | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | which key signs requests (see below) |
-| `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
+| `auth` | `auto`, `chatgpt`, `api_key`, `none` | `none` for Ollama, `auto` otherwise | authentication method |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |

@@ -72,6 +72,7 @@ def test_shortcuts_can_be_paged_in_a_small_terminal(tmp_path, isolated_home):
 def test_small_terminal_setup_reaches_every_choice_and_shows_how_to_cancel(tmp_path, isolated_home):
     session.set_trust(tmp_path, True)
     session.save_setting("theme", "dark")
+    session.save_setting("provider", "openai-responses")
     term = Pty([], tmp_path, environment(tmp_path, isolated_home), cols=40, rows=12)
     try:
         term.wait_for("Set up Freehand")

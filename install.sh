@@ -39,5 +39,5 @@ case ":$caller_path:" in
             echo "  uv tool update-shell   # then open a new terminal: $bin_dir is not on PATH yet"
         fi ;;
 esac
-echo "  freehand login      # Continue with ChatGPT (or an API key: freehand login openai | anthropic)"
-echo "  cd your/project && freehand"
+echo "  Start Ollama with a model installed, then run: cd your/project && freehand"
+echo "  To use a ChatGPT plan instead, run freehand login --default"

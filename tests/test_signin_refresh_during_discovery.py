@@ -11,7 +11,7 @@ import argparse
 import pytest
 
 from fakes import FakeAuth, signed_in_store
-from freehand import cli
+from freehand import cli, session
 from freehand.runtime import auth
 import test_connections as conn
 import test_workbench as wb
@@ -55,6 +55,7 @@ def test_new_session_picker_does_not_sign_the_person_out_on_a_slow_token_endpoin
 
 
 def test_freehand_models_does_not_sign_the_person_out_on_a_slow_token_endpoint(slow_auth, monkeypatch):
+    session.save_setting("provider", "openai-responses")
     monkeypatch.setattr(auth, "get_json", lambda url, token=None, timeout=60: {"models": []})
     rc = cli.cmd_models(argparse.Namespace(provider=None, sync=False))
     print("freehand models exit:", rc, "refreshes the server issued:", slow_auth.issued)

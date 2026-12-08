@@ -116,7 +116,7 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
     if provider is None:
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
     extra = session.service_settings(service or "", places, model)
-    settings = session.load_settings()
+    settings = session.with_default_connection(session.load_settings())
     current = settings.get("provider") or providers.RESPONSES
     same_service = current == provider and all(settings.get(k) == v for k, v in extra.items() if k != "model")
     if default or (not same_service and not others):                # the only credential there is: use it
@@ -262,6 +262,11 @@ def login_copilot(args: argparse.Namespace) -> int:
 
 
 def cmd_login(args: argparse.Namespace) -> int:
+    from freehand import session
+    if args.service == "ollama" and not args.key_env:
+        session.set_default_provider(providers.CHAT, session.service_settings("ollama"))
+        print("New sessions use Ollama. Run `freehand` to start a session.")
+        return 0
     if args.service == "copilot" and not args.key_env:
         return login_copilot(args)
     if args.service in GOOGLE_SERVICES and not args.key_env:
@@ -289,8 +294,7 @@ def cmd_login(args: argparse.Namespace) -> int:
               "Freehand's requests count toward your ChatGPT plan usage. You can cap Freehand's weekly share or check "
               f"your usage at {auth.USAGE_URL}\n")
     print(plan_line())
-    if args.default:
-        from freehand import session
+    if args.default or session.uses_ollama(session.with_default_connection(session.load_settings())):
         session.set_default_provider(providers.RESPONSES)
     return 0
 
@@ -354,11 +358,12 @@ def cmd_status(args: argparse.Namespace) -> int:
     copilot_ready = copilot.ready()
     if copilot_ready:
         print("GitHub Copilot: configured (official runtime verifies credentials when used).")
-    settings = session.load_settings()
-    print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}"
+    settings = session.with_default_connection(session.load_settings())
+    ollama = session.uses_ollama(settings)
+    print(f"Provider of new sessions: {'Ollama' if ollama else settings.get('provider') or providers.RESPONSES}"
           + (" (through the gateway in config.json)" if session.gateway() else ""))
     print(f"Credentials: {store.path}")
-    return 0 if signed_in or found or copilot_ready else 1
+    return 0 if signed_in or found or copilot_ready or ollama else 1
 
 
 def cmd_models(args: argparse.Namespace) -> int:
@@ -375,7 +380,8 @@ def cmd_models(args: argparse.Namespace) -> int:
         else:
             print("Catalog sync is disabled (`model_catalog_url` is empty/null) or returned no entries.")
         return 0
-    settings, gw = session.load_settings(), None if args.provider else session.gateway()
+    settings = session.with_default_connection(session.load_settings())
+    gw = None if args.provider else session.gateway()
     name = args.provider or settings.get("provider") or providers.RESPONSES
     if name == providers.COPILOT:
         from freehand.runtime import copilot
@@ -392,18 +398,20 @@ def cmd_models(args: argparse.Namespace) -> int:
     mine = (settings.get("provider") or providers.RESPONSES) == name     # api_base and the key variable are its own
     base = str((gw or {}).get("api_base") or (mine and settings.get("api_base")) or prov.api_base)
     env = str((gw or {}).get("api_key_env") or (mine and settings.get("api_key_env")) or prov.api_key_env)
+    mode = "api_key" if gw else (settings.get("auth") if mine else None)
     if not base:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
     try:
-        if name == providers.RESPONSES and not gw and auth.Store().has_login():
+        if name == providers.RESPONSES and not gw and base.rstrip("/") == prov.api_base and runtime.plan_signs({
+                "provider": name, "api_base": base, "auth": mode, "api_key_env": env}):
             # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
             # leaves a retired token behind and the next refresh signs the person out.
             token = auth.Store().access_token()
             models = auth.list_models(token, base)
             session.refresh_models(token, base, timeout=5)
         else:
-            key = providers.api_key(env)
+            key = None if mode == "none" else providers.api_key(env)
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
                 print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
                 return 1
@@ -607,6 +615,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         agent = runtime.Agent(d)
         agent.load_config()
         problem = session.credentials_problem(agent.cfg)
+        if not problem and session.uses_ollama(agent.cfg) and not agent.cfg.get("model"):
+            problem = "Choose an Ollama model by running `freehand` or pass `--model MODEL` with `-p`."
         if problem:                                  # before any request: the service would only answer 401
             from freehand.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
@@ -698,6 +708,21 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         if session.trust(cwd) is None and ask_trust(cwd) is None:
             return 0
         d = session.create(cwd, interactive=True, overrides=overrides)
+        config_path = d / "config.json"
+        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        if session.uses_ollama(cfg) and not cfg.get("model"):
+            try:
+                model = choose_ollama_model(cfg)
+                if model is None:
+                    ui.discard(d)
+                    return 0
+                cfg.update(model=model, **session.model_changes(cfg, model))
+                session._atomic_write_json(config_path, cfg)
+                session.save_session_setting(cfg, "model", model)
+            except (ValueError, OSError) as exc:
+                ui.discard(d)
+                print(exc, file=sys.stderr)
+                return 2
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
     if resumed:
         bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
@@ -707,6 +732,23 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
             if key not in bound:
                 app.agent.cfg[key] = value
     return app.run()
+
+
+def choose_ollama_model(cfg: dict[str, Any]) -> str | None:
+    from freehand import connections, session, style, tui, ui
+    try:
+        models = ui.offered_models(cfg)
+    except Exception as exc:  # noqa: BLE001  (a service error can contain credential data)
+        code, message = connections.discovery_error(exc)
+        if code in ("network", "timeout"):
+            message = "Could not reach Ollama. Start the Ollama app or run `ollama serve`, then run `freehand` again."
+        raise ValueError(message) from None
+    if not models:
+        raise ValueError("Ollama has no models. Run `ollama pull MODEL`, then run `freehand` again.")
+    palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
+    pick = tui.select("Choose an Ollama model", [(m, "") for m in models], style=style.pt_style(palette),
+                      subtitle="Use /model to switch models later")
+    return None if pick is None else models[pick]
 
 
 def cmd_sessions(args: argparse.Namespace) -> int:
@@ -1165,6 +1207,9 @@ def update_command(prefix: Path, package_file: Path) -> list[str] | None:
 
 
 def cmd_update(args: argparse.Namespace) -> int:
+    if os.environ.get("FREEHAND_NPM_INSTALL") == "1":
+        print("Update this installation with `npm install -g freehand-local@latest`.")
+        return 0
     import freehand
     cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
     if cmd is None:
@@ -1207,18 +1252,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
                         help="reasoning effort for this session, among those the model takes (none: thinking off)")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
-                        help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
+                        help="the model API: OpenAI Responses (ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
                              "(ANTHROPIC_API_KEY), Copilot (official SDK), or OpenAI-compatible Chat Completions "
-                             "(--api-base)")
+                             "(--api-base). With no configured connection, Freehand uses local Ollama.")
     parser.add_argument("--api-base", help="API base URL, e.g. https://openrouter.ai/api/v1 for --provider openai-chat")
     parser.add_argument("--api-key-env", help="environment variable that holds the API key")
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
-    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES,
+    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", "ollama", *KEY_SERVICES,
                                                                      *GOOGLE_SERVICES],
                    help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key; "
-                        "vertex and vertex-claude use the Google Cloud sign-in")
+                        "vertex and vertex-claude use the Google Cloud sign-in; ollama switches to the local server")
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")

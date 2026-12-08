@@ -542,6 +542,8 @@ class Controller:
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
+            if session.uses_ollama(self.agent.cfg) and not self.agent.cfg.get("model"):
+                raise ControlError("Choose an Ollama model from the model picker before sending a message.")
             self.invalidate_suggestion()
             self.agent.reset_cancel()
             self.stopping = False

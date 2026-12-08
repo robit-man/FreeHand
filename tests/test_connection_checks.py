@@ -34,7 +34,7 @@ def test_save_requests_a_check_only_when_connection_details_change(client, monke
     for extra in ({"key": "fixture-only"}, {"remove_key": True}):
         assert conn.post(client, id=cid, name="Work", config=config, **extra)[1]["check_required"] is True
     assert conn.post(client, id=cid, operation="activate")[1]["check_required"] is False
-    assert conn.post(client, id="current", operation="activate")[1]["check_required"] is False
+    assert conn.post(client, id="current", operation="activate", model="local")[1]["check_required"] is False
     assert conn.post(client, id=cid, operation="delete", confirm=True)[1]["check_required"] is False
 
 

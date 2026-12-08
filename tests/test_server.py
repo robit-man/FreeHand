@@ -189,6 +189,7 @@ def test_empty_chat_replies_keep_working_or_report_a_persistent_error(project, m
 
 
 def test_a_new_folder_is_asked_about_and_no_credentials_is_said_before_a_turn(tmp_path, client):
+    session.save_setting("provider", "openai-responses")
     status, err = client.request("/api/sessions", {})
     assert status == 409 and err["code"] == "needs_trust" and err["project"] == str(tmp_path.resolve())
     assert client.request("/api/trust", {"trusted": False}) == (200, {"ok": True})
@@ -448,7 +449,9 @@ def test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back(c
 def test_the_page_is_told_which_service_new_sessions_use_and_making_one_default_moves_it(client, monkeypatch):
     from freehand.runtime import auth
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    assert client.request("/api/settings")[1]["current"] == "openai"            # nothing set: OpenAI's own API
+    assert client.request("/api/settings")[1]["current"] == "ollama"
+    session.save_setting("provider", "openai-responses")
+    assert client.request("/api/settings")[1]["current"] == "openai"
     store = auth.Store()
     signed_in = {"refresh_token": "r", "plan_usage": {"primary": {}}, "email": "a@b.c"}
     store.save({"active": "u", "accounts": {"u": signed_in}})
@@ -991,6 +994,7 @@ def test_stopped_receipt_is_already_idle_and_can_rewind(project, monkeypatch):
 
     client = project
     session.set_trust(client.hub.cwd, True)
+    session.save_setting("provider", "openai-responses")
     sid = client.request("/api/sessions", {})[1]["id"]
     c = client.hub.controller(sid)
     started = threading.Event()

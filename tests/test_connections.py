@@ -67,7 +67,7 @@ def test_profile_save_and_advanced_and_cli_default_writes_stay_in_sync(client):
     cid = add(client, default=True)
     assert wb.post(client, "advanced", values={"model": "advanced", "reasoning_effort": "low"})[0] == 200
     session.save_setting("model", "cli")
-    assert post(client, operation="activate", id="current")[0] == 200
+    assert post(client, operation="activate", id="current", model="local")[0] == 200
     assert post(client, operation="activate", id=cid)[0] == 200
     assert session.read_settings()["model"] == "cli"
     assert session.read_settings()["reasoning_effort"] == "low"
@@ -89,7 +89,7 @@ def test_delete_requires_nondefault_and_keeps_shared_keys_and_sessions(client):
     sid = wb.create(client)
     before = client.hub.controller(sid).agent.cfg.copy()
     assert post(client, operation="delete", id=cid, confirm=True)[0] == 409
-    assert post(client, operation="activate", id="current")[0] == 200
+    assert post(client, operation="activate", id="current", model="local")[0] == 200
     assert post(client, operation="delete", id=cid)[0] == 400
     assert post(client, operation="delete", id=cid, confirm=True)[0] == 200
     assert client.hub.controller(sid).agent.cfg == before

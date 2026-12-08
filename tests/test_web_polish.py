@@ -515,9 +515,10 @@ def test_a_local_server_and_a_custom_endpoint_are_really_connected(page, monkeyp
         page.wait_for("document.querySelector('#dialog .models-hero .status').textContent.startsWith('Ollama')")
         page.wait_for("[...document.querySelectorAll('#dialog .conn-sub select option')]"
                       ".some(o => o.value === 'qwen-local-b')")
+        page.wait_for("[...document.querySelectorAll('.toast')].some(n => n.textContent.includes('New conversations'))")
         overview = connections.overview()
-        made = next(p for p in overview["items"] if p["name"].startswith("Ollama"))
-        assert made["config"]["api_base"] == address and made["config"]["auth"] == "none"
+        made = next(p for p in overview["items"] if p["config"].get("api_base") == address)
+        assert made["name"].startswith("Ollama") and made["config"]["auth"] == "none"
         assert made["credential"]["ready"] and made["config"]["model"] == "llama-local-a"
         assert overview["active"] == made["id"]
 

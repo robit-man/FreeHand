@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+# npm's global command points to this script through a symlink.
+launcher=$0
+while [ -L "$launcher" ]; do
+    target=$(readlink "$launcher")
+    case "$target" in
+        /*) launcher=$target ;;
+        *) launcher=$(dirname "$launcher")/$target ;;
+    esac
+done
+package_dir=$(CDPATH='' cd "$(dirname "$launcher")" && pwd)
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo 'Freehand needs uv. Install it from https://docs.astral.sh/uv/getting-started/installation/.' >&2
+    exit 127
+fi
+
+for wheel in "$package_dir"/*.whl; do
+    if [ -f "$wheel" ]; then
+        # Use the bundled build even if another Freehand was installed with uv.
+        FREEHAND_NPM_INSTALL=1 exec uv tool run --isolated --python 3.12 --from "$wheel" freehand "$@"
+    fi
+done
+echo 'The Freehand wheel is missing. Reinstall freehand-local.' >&2
+exit 1

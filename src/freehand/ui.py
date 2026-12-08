@@ -1588,12 +1588,17 @@ class Interactive:
                              + (f" · {share:.0%} context" if share else "") + (f" · {tail}" if tail else ""))
 
     def refresh_models_later(self) -> None:
+        agent = self.agent
+        cfg = dict(agent.cfg)
+        base = str(cfg.get("api_base") or "").rstrip("/")
+
         def work() -> None:
             try:
-                if session.models_stale() and auth.Store().has_login():
-                    session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
-                    window = session.context_window(str(self.agent.cfg["model"]))
-                    if window and window != self.agent.cfg.get("context_window"):
+                if (base == providers.get(providers.RESPONSES).api_base and session.models_stale() and plan_signs(cfg)):
+                    session.refresh_models(auth.Store().access_token(), base)
+                    window = session.context_window(str(cfg["model"]))
+                    if (self.agent is agent and agent.cfg.get("model") == cfg["model"]
+                            and window and window != agent.cfg.get("context_window")):
                         self.set_session_config("context_window", window)
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
@@ -1757,6 +1762,10 @@ class Interactive:
             self.prefill = text                       # the message waits in the input while the person signs in
             if self.login():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
+            return None
+        if session.uses_ollama(self.agent.cfg) and not self.agent.cfg.get("model"):
+            self.prefill = text
+            self.say("Choose an Ollama model with /model before sending a message.", "warn")
             return None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
@@ -3265,6 +3274,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             agent.start()
             agent.cfg.update(overrides or {})
             problem = session.credentials_problem(agent.cfg)
+            if not problem and session.uses_ollama(agent.cfg) and not agent.cfg.get("model"):
+                problem = "Pass `--model MODEL` to choose an Ollama model for this session."
             if problem:
                 console.print(Text(problem))
                 if json_out is not None:

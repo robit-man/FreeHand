@@ -5,12 +5,14 @@ import io
 import json
 import stat
 import sys
+import urllib.error
 
 import pytest
 
+from fake_providers import FakeChat
 from fakes import FakeResponses, call, meta, say
 from repl_driver import Driver, wait_until
-from freehand import cli, session
+from freehand import cli, session, tui, ui
 from freehand.runtime import auth, providers
 
 
@@ -48,7 +50,7 @@ def test_a_setting_is_saved_next_to_the_others(isolated_home):
 def test_print_mode_without_credentials_says_how_to_get_them_and_sends_nothing(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["-p", "say hi"]) == 2
+    assert cli.main(["--provider", "openai-responses", "-p", "say hi"]) == 2
     err = capsys.readouterr().err
     assert "freehand login " in err and "freehand login openai" in err and "freehand login anthropic" in err
     assert cli.main(["--provider", "anthropic", "-p", "say hi"]) == 2
@@ -120,7 +122,7 @@ def test_a_key_for_another_service_is_saved_under_the_name_config_json_uses(monk
 def test_a_message_without_credentials_is_kept_in_the_input_and_nothing_is_sent(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     auth.Store().set_api_key("OPENAI_API_KEY", "sk-about-to-go")              # so the session starts at the input
-    d = session.create(tmp_path, interactive=True)
+    d = session.create(tmp_path, interactive=True, overrides={"provider": providers.RESPONSES})
     drv = Driver(d, tmp_path)
     auth.Store().set_api_key("OPENAI_API_KEY", None)
     drv.send("hello there\r")
@@ -132,6 +134,67 @@ def test_a_message_without_credentials_is_kept_in_the_input_and_nothing_is_sent(
     assert "Nothing to sign requests with yet: /login brings the choices back." in drv.out
     drv.send("\x15")                                                          # ctrl+u: clear the input, then leave
     drv.quit()
+
+
+def test_bare_freehand_picks_and_remembers_a_model_from_ollama(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
+    session.set_trust(tmp_path, False)
+    srv = FakeChat([{"content": "local answer"}])
+    srv.models = ["small:latest", "chosen:8b"]
+    monkeypatch.setitem(session.SERVICES["ollama"], "api_base", srv.url + "/v1")
+    picked = []
+    opened = []
+
+    def select(title, rows, **kwargs):
+        assert title == "Choose an Ollama model"
+        picked.extend(name for name, _ in rows)
+        return 1
+
+    def run(app):
+        opened.append(app.agent.cfg)
+        return 0
+
+    monkeypatch.setattr(tui, "select", select)
+    monkeypatch.setattr(ui.Interactive, "run", run)
+    try:
+        assert cli.main([]) == 0
+        assert cli.main([]) == 0
+        assert picked == srv.models
+        assert [cfg["model"] for cfg in opened] == ["chosen:8b", "chosen:8b"]
+        assert all(cfg["provider"] == providers.CHAT and cfg["auth"] == "none" for cfg in opened)
+        assert cli.main(["models"]) == 0
+        assert capsys.readouterr().out.splitlines() == srv.models
+        assert cli.main(["-p", "hello"]) == 0
+        assert capsys.readouterr().out == "local answer\n"
+        assert srv.paths == ["/v1/chat/completions"] and srv.requests[0]["model"] == "chosen:8b"
+        assert "authorization" not in srv.headers[0]
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("failure,exit_code,hint", [("network", 2, "ollama serve"), ("empty", 2, "ollama pull"),
+                                                  ("cancel", 0, "")])
+def test_ollama_setup_leaves_no_session_without_a_model(tmp_path, monkeypatch, capsys, failure, exit_code, hint):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    session.set_trust(tmp_path, False)
+    before = session.read_settings()
+
+    def list_models(token, base):
+        assert not token and base == "http://localhost:11434/v1"
+        if failure == "network":
+            raise urllib.error.URLError("unreachable")
+        return [] if failure == "empty" else [{"slug": "test:latest"}]
+
+    monkeypatch.setattr(auth, "list_models", list_models)
+    monkeypatch.setattr(tui, "select", lambda *a, **kw: None)
+    assert cli.main([]) == exit_code
+    assert hint in capsys.readouterr().err
+    assert not list(session.sessions_dir().iterdir()) and session.read_settings() == before
+    assert cli.main(["-p", "hello"]) == 2
+    assert "--model MODEL" in capsys.readouterr().err
 
 
 # ---- what the first message carries -------------------------------------------------------------------------------- #

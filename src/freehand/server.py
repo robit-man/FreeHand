@@ -499,7 +499,7 @@ class Hub:
     def settings(self, cwd: Path | None) -> dict[str, Any]:
         """What the settings panel shows: credentials, the defaults of new sessions, MCP servers, skills."""
         from freehand import connections
-        s = session.load_settings()
+        s = session.with_default_connection(session.load_settings())
         user = session.user_file()
         return {"credentials": self.credentials(),
                 "signin": {k: self.signin.get(k) for k in ("url", "error", "done", "code", "service")},
