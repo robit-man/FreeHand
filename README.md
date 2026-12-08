@@ -1,3 +1,21 @@
+# Freehand
+
+## Quick start
+
+```sh
+npm install -g freehand-local
+cd your/project
+freehand
+```
+
+Use macOS, Linux, or WSL2 with Node.js, npm, and `uv` on your PATH. Start Ollama with at least one model installed.
+Run `ollama list` to see installed models or `ollama pull MODEL` to add one. For coding tasks, choose a model
+that supports tools. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) ·
+[Install Ollama](https://ollama.com/download) · [Ollama models](https://ollama.com/search?c=tools)
+
+On first launch, choose whether to trust the folder, then select an Ollama model. Freehand remembers your choice
+for new sessions. Use `/model` or Alt+P to switch models.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
@@ -5,50 +23,23 @@
   </picture>
 </p>
 
-# Freehand
-
-Freehand is a coding agent for your terminal. Run `freehand` in a project and choose one of the models available
-from your local Ollama server. The model gets a shell and manages its own context. You can interrupt a turn,
-resume a session, or open the same conversation in a browser.
+Freehand is a coding agent for your terminal. The model gets a shell and manages its own context. You can
+interrupt a turn, resume a session, or open the same conversation in a browser.
 
 [![npm version](https://img.shields.io/npm/v/freehand-local)](https://www.npmjs.com/package/freehand-local)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Quick install](#install) · [First session](#quick-start) · [Model providers](#model-providers) ·
-[Browser and desktop](#browser-and-desktop) · [Security](#security) · [Development](#development)
+[Install and upgrade](#install) · [Model providers](#model-providers) · [Browser and desktop](#browser-and-desktop) ·
+[Security](#security) · [Development](#development)
 
 ## Install
 
-Install Node.js with npm, uv, and Ollama on macOS or Linux. The Linux CLI also runs under WSL2. Native Windows
-support is coming soon. [uv installation](https://docs.astral.sh/uv/getting-started/installation/) ·
-[Ollama installation](https://ollama.com/download)
+The `freehand-local` npm package includes the Freehand Python wheel. On first launch, `uv` prepares its Python
+3.12 environment. Upgrade with `npm install -g freehand-local@latest`. Native Windows support is coming soon.
 
-```sh
-npm install -g freehand-local
-```
+To install from this checkout, run `uv tool install --reinstall .` in the repository root.
 
-The npm package includes the Freehand Python wheel. On first launch, uv prepares its Python 3.12 environment.
-To upgrade the npm installation, run `npm install -g freehand-local@latest`.
-
-To install from this checkout instead, run `uv tool install --reinstall .` in the repository root.
-
-## Quick start
-
-1. Start the Ollama app or run `ollama serve`. Run `ollama list` to see which models are installed. Pull a model
-   with `ollama pull MODEL` if needed. For coding tasks, choose one that supports tools.
-   [Ollama models](https://ollama.com/search?c=tools)
-2. Start Freehand in your project directory.
-
-   ```sh
-   cd your/project
-   freehand
-   ```
-
-3. Choose whether to trust the folder, then select a model. Freehand saves your choice for new sessions. Use
-   `/model` or Alt+P to switch models from inside the session.
-
-Freehand uses Ollama at `http://localhost:11434/v1` when there is no configured connection. Ollama needs no API
-key for this connection. `freehand login ollama` switches new sessions back to Ollama after you use another provider.
+## Commands
 
 | Command | What it does |
 |---|---|
@@ -62,6 +53,8 @@ key for this connection. `freehand login ollama` switches new sessions back to O
 Pass `--model MODEL` with `-p` if you have yet to save a model. [Commands and keyboard shortcuts](docs/usage.md)
 
 ## Model providers
+
+Freehand uses Ollama at `http://localhost:11434/v1` when there is no configured connection. Local Ollama needs no API key.
 
 | Connection | How to use it |
 |---|---|
