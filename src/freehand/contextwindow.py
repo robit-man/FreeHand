@@ -17,6 +17,7 @@ REFRESH_S = 15.0                 # Ollama may reload the model with another size
 TIMEOUT_S = 1.5
 
 _known: dict[tuple[str, str], tuple[int | None, float]] = {}   # (server, model) -> (tokens, when asked)
+_loaded: dict[tuple[str, str], int] = {}   # (server root, model) -> context it was last seen loaded with
 _asking: set[tuple[str, str]] = set()
 _lock = threading.Lock()
 
@@ -32,18 +33,32 @@ def tagged(model: str) -> str:
     return model if ":" in model.rsplit("/", 1)[-1] else model + ":latest"
 
 
-def ollama_window(api_base: str, model: str) -> int | None:
-    """Tokens of context *model* has on the Ollama server behind *api_base* (its OpenAI-compatible /v1 URL): the
-    loaded model's context_length, else the model's num_ctx parameter, else the model's own limit."""
+def loaded_window(api_base: str, model: str) -> int | None:
+    """Tokens of context the Ollama server behind *api_base* (its OpenAI-compatible /v1 URL) runs *model* with: the
+    loaded model's context_length, else the size it was last seen loaded with (a broker may unload it between turns
+    and reload it with the size the hardware holds). None when it has not been seen loaded."""
     root = re.sub(r"/v1/?$", "", api_base.rstrip("/"))
     want = tagged(model)
     try:
         for m in _call(root + "/api/ps").get("models") or []:
             names = (tagged(str(m.get("name") or "")), tagged(str(m.get("model") or "")))
             if want in names and m.get("context_length"):
+                with _lock:
+                    _loaded[(root, want)] = int(m["context_length"])
                 return int(m["context_length"])
     except (OSError, ValueError):
         pass
+    with _lock:
+        return _loaded.get((root, want))
+
+
+def ollama_window(api_base: str, model: str) -> int | None:
+    """Tokens of context *model* has on the Ollama server behind *api_base*, for display: the size it runs the model
+    with (see loaded_window), else the model's num_ctx parameter, else the model's own limit."""
+    seen = loaded_window(api_base, model)
+    if seen:
+        return seen
+    root = re.sub(r"/v1/?$", "", api_base.rstrip("/"))
     try:
         shown = _call(root + "/api/show", {"model": model})
     except (OSError, ValueError):
@@ -71,6 +86,22 @@ def window(cfg: dict[str, Any]) -> int | None:
             _asking.add(key)
             threading.Thread(target=_learn, args=key, daemon=True).start()
     return tokens
+
+
+def runtime(cfg: dict[str, Any]) -> int | None:
+    """The context window to plan the conversation against: its context_window, or for local Ollama the size the
+    server actually runs the model with (never the model's own limit, which would let the server silently drop the
+    start of the prompt). Asks the server when the learned size is older than REFRESH_S; None if unknown."""
+    if cfg.get("context_window"):
+        return int(cfg["context_window"])
+    from freehand import session
+    if not session.uses_ollama(cfg) or not cfg.get("model"):
+        return None
+    api_base, model = str(cfg.get("api_base") or ""), str(cfg["model"])
+    try:
+        return loaded_window(api_base, model)
+    except Exception:  # noqa: BLE001  an odd answer from the server means no known window
+        return None
 
 
 def _learn(api_base: str, model: str) -> None:

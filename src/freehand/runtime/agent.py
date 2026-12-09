@@ -70,7 +70,7 @@ StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamIn
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
 image_mime = _providers.image_mime
 
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
@@ -1422,7 +1422,7 @@ class Agent:
                 content = _compaction.prompt(messages, self.provider, previous, split)
                 request.items = [self.provider.user([{"type": "input_text", "text": content}])]
                 cap = int(original_cfg.get("max_output_tokens") or 16384)
-                window = original_cfg.get("context_window")
+                window = _compaction.window(original_cfg)
                 if window:
                     cap = min(cap, int(window) - _compaction.estimate(request.items)
                               - _compaction.estimate(request.prompt) - 1024)

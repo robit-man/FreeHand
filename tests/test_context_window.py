@@ -188,3 +188,50 @@ def test_the_footer_bar_says_how_full_the_context_is_and_how_big_it_is(monkeypat
     row = plain(area._footer())
     assert row.startswith("  m · high") and row.rstrip().endswith("40% of 128K tokens") and "context " in row
     assert len(row) == 120                                                  # the bar ends at the right edge
+
+def test_an_ollama_model_unloaded_between_turns_keeps_the_size_it_was_loaded_with():
+    from freehand import contextwindow
+    show = {"parameters": "", "model_info": {"qwen4.context_length": 1048576}}
+    loaded = {"models": [{"name": "robit/qwen4:latest", "model": "robit/qwen4:latest", "context_length": 401408}]}
+    state = {"ps": loaded}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            send_json(self, 200, state["ps"])
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            send_json(self, 200, show)
+
+        def log_message(self, *a):
+            pass
+    srv, url = serve(Handler)
+    try:
+        assert contextwindow.ollama_window(url + "/v1", "robit/qwen4") == 401408
+        state["ps"] = {"models": []}       # a broker unloaded it: not the model's 1M limit
+        assert contextwindow.ollama_window(url + "/v1", "robit/qwen4") == 401408
+    finally:
+        srv.shutdown()
+
+
+def test_planning_never_uses_an_ollama_models_own_limit():
+    from freehand import contextwindow
+    show = {"parameters": "", "model_info": {"qwen4.context_length": 1048576}}
+    srv, url = ollama({"models": []}, show)
+    try:
+        assert contextwindow.loaded_window(url + "/v1", "robit/qwen4") is None
+        assert contextwindow.ollama_window(url + "/v1", "robit/qwen4") == 1048576   # shown to the person only
+    finally:
+        srv.shutdown()
+
+
+def test_local_ollama_compacts_before_the_window_the_server_runs(monkeypatch):
+    from freehand import contextwindow
+    from freehand.runtime import compaction
+    cfg = {"provider": "openai-chat", "model": "robit/qwen4"}
+    resolved = {**compaction.DEFAULTS, "threshold_tokens": None}
+    monkeypatch.setattr(contextwindow, "runtime", lambda c: None)
+    assert compaction.threshold(cfg, resolved) is None              # unknown window: no guess
+    monkeypatch.setattr(contextwindow, "runtime", lambda c: 401408)
+    assert compaction.threshold(cfg, resolved) == 401408 - compaction.DEFAULTS["reserve_tokens"]
+    assert compaction.threshold({**cfg, "context_window": 200000}, resolved) == 200000 - 16384

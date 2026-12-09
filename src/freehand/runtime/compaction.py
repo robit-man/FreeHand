@@ -95,11 +95,22 @@ def settings(cfg: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def window(cfg: dict[str, Any]) -> int | None:
+    """The window to compact against: the configured one, else what a local Ollama server runs the model with."""
+    if cfg.get("context_window"):
+        return cfg["context_window"]
+    try:
+        from freehand import contextwindow
+    except ImportError:                # container mode runs the runtime without the freehand package
+        return None
+    return contextwindow.runtime(cfg)
+
+
 def threshold(cfg: dict[str, Any], resolved: dict[str, Any]) -> int | None:
     fixed = resolved["threshold_tokens"]
-    window = cfg.get("context_window")
-    if isinstance(window, int) and window > 0:
-        limit = max(1, window - resolved["reserve_tokens"])
+    size = window(cfg)
+    if isinstance(size, int) and size > 0:
+        limit = max(1, size - resolved["reserve_tokens"])
         return min(fixed, limit) if fixed is not None else limit
     return fixed
 
