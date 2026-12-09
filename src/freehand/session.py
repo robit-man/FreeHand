@@ -1092,7 +1092,18 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    if computer_on():
+        from freehand import computer
+        parts.append(computer.note(own_command() + " computer"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
+
+
+def computer_on() -> bool:
+    """Computer use was turned on: /computer (kept in the settings) or `freehand --computer` (this process), with
+    a display to use."""
+    from freehand import computer
+    wanted = os.environ.get("FREEHAND_COMPUTER") == "1" or load_settings().get("computer") is True
+    return wanted and computer.available()
 
 
 def own_command() -> str:

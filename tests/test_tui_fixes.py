@@ -185,6 +185,46 @@ def test_backspace_takes_a_paste_placeholder_out_whole_and_the_history_keeps_the
         srv.close()
 
 
+def test_a_selection_in_the_input_goes_with_backspace_or_delete_and_ctrl_a_selects_all():
+    with create_pipe_input() as inp:
+        area = tui.InputArea(host(footer_parts=lambda: ("m", None, "")), commands={}, files=None,
+                             history=InMemoryHistory(), style=style.pt_style(DARK), input=inp, output=Sized(80),
+                             log=tui.ScreenLog())
+        box = []
+        t = threading.Thread(target=lambda: box.append(area.read("hello brave new world")), daemon=True)
+        t.start()
+        wait_until(lambda: area.app.is_running and area.app.renderer._last_screen is not None, what="the input")
+        at = area.app.renderer._last_screen.visible_windows_to_write_positions[area.input_window]
+        row, first = at.ypos + 1, at.xpos + 1 + get_cwidth("› ")           # SGR mouse cells count from 1
+
+        def drag(start: int, end: int) -> None:                             # from one text index to another
+            inp.send_text(f"\x1b[<0;{first + start};{row}M\x1b[<32;{first + end};{row}M"
+                          f"\x1b[<0;{first + end};{row}m")
+
+        drag(6, 12)                                                         # "brave "
+        wait_until(lambda: area.buffer.selection_state is not None, what="the selection")
+        inp.send_text("\x7f")
+        wait_until(lambda: area.buffer.text == "hello new world", what="the selection gone with Backspace")
+        assert area.buffer.cursor_position == 6 and area.buffer.selection_state is None
+        time.sleep(0.35)                     # two releases within 0.3 s are a double click, which selects a word
+        drag(15, 9)                                                         # " world", dragged right to left
+        wait_until(lambda: area.buffer.selection_state is not None, what="the second selection")
+        inp.send_text("\x1b[3~")
+        wait_until(lambda: area.buffer.text == "hello new", what="the selection gone with Delete")
+        inp.send_text("\x7f")                                              # without a selection: one character
+        wait_until(lambda: area.buffer.text == "hello ne", what="one character")
+        inp.send_text("\x01")                                              # Ctrl+A: all of it
+        wait_until(lambda: area.buffer.selection_state is not None, what="everything selected")
+        assert area.buffer.document.selection_range() == (0, len("hello ne"))
+        inp.send_text("fresh")                                              # typing replaces the selection
+        wait_until(lambda: area.buffer.text == "fresh", what="the selection replaced")
+        inp.send_text("\x01\x7f")                                          # Ctrl+A, Backspace: empty
+        wait_until(lambda: area.buffer.text == "", what="everything gone")
+        inp.send_text("kept\r")
+        t.join(10)
+    assert box == ["kept"]
+
+
 # ---- 4. failures and retries ----------------------------------------------------------------------------------------
 def test_a_retry_counts_down_and_says_what_the_service_said():
     r = ui.Renderer(Console(file=io.StringIO()), live=True, draw_spinner=False)

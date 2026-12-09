@@ -62,7 +62,9 @@ The conversation scrolls up: your messages, the model's replies as rendered Mark
 ("Read 2 files, ran 3 shell commands"), and a line whenever the model edits its own context. A command that failed
 stays under that line with how it ended and the end of its output; Ctrl-O shows every command with all of its output.
 While the model works, a line above the input names the command that is running and for how long. Below sit the
-input and a footer with the model, context use and cost.
+input and a footer with the model, context use and cost. The bar at the right of the footer fills as the context
+does, with how full it is and how big the window is ("42% of 128K tokens"); for a local Ollama model the window is
+the one Ollama loaded it with, not the model's own limit.
 
 | Key | What it does |
 |---|---|
@@ -76,6 +78,8 @@ input and a footer with the model, context use and cost.
 | Alt-P | switch model |
 | Ctrl-L | draw the screen again |
 | Alt+Enter, Ctrl-J | new line (Shift+Enter too, in terminals that tell it apart) |
+| Ctrl-A | select the whole message; Backspace or Delete then clears it, and typing replaces it |
+| drag, then Backspace or Delete | take out the text you selected with the mouse (typing replaces it) |
 | Ctrl-G, Ctrl-X Ctrl-E | write the message in `$VISUAL` or `$EDITOR`; what is saved comes back to send |
 | Ctrl-Z | suspend to the shell; `fg` brings it back |
 | Esc, Ctrl-C | stop the turn (the model call and the running command); the model keeps what it had written |
@@ -103,6 +107,7 @@ sharing.
 | `/copy` | copy the model's last reply as Markdown; `/copy N` the Nth from the end, `/copy code` a code block |
 | `/fork` (or `/branch`) | go on in a copy of this session; it stays as it was (`--resume ID --fork` from the shell) |
 | `/vim` | vim keys in the input, or the usual ones again (`editor_mode` in config) |
+| `/computer` | let the model use this computer's screen, mouse and keyboard, or stop ([Computer use](#computer-use)) |
 | `/mouse` | leave selection and scrolling to the terminal, or take them back (`mouse` in config) |
 | `/export` | save the session as a self-contained web page |
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
@@ -176,6 +181,29 @@ context before that, and a session without servers starts as it always did.
 
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
+
+## Computer use
+
+Computer use is a command too, so the model still has one tool. Turn it on with `freehand --computer`, or with
+`/computer` in a running session (kept for new sessions; `/computer` again turns it off). The session is then told
+about `freehand computer`, which works the screen the way a person does:
+
+```bash
+freehand computer screenshot          # path of a screenshot, the pointer, and the text on screen with positions
+freehand computer find "Sign in"      # click points of visible text (OCR; a misread letter, never another number)
+freehand computer click 412 88        # also --button right, --count 2; move, drag X1 Y1 X2 Y2
+freehand computer type "hello" && freehand computer key ctrl+s
+freehand computer scroll down 5       # --at X Y to scroll somewhere else
+freehand computer grid 5              # enlarge cell 5 of a 3x3 grid (grid 52 goes deeper) to aim precisely
+freehand computer --no-shot key ctrl+l   # skip the screenshot when chaining
+freehand computer view                # put the newest screenshot into the context as an image (or --view)
+```
+
+Coordinates are screenshot pixels (screenshots are at most 1280 pixels wide). Every action ends with a fresh
+screenshot under `~/.freehand/screenshots` (the newest 40 are kept); the model views one as it views any image.
+It needs X11 with `xdotool`, `scrot` (or `grim`) and ImageMagick, and `tesseract-ocr` for the text:
+`sudo apt install xdotool scrot imagemagick tesseract-ocr`. `FREEHAND_DISPLAY=:99` aims at another display, such
+as an Xvfb desktop, so the pointer you are using is left alone.
 
 ## In a browser, and the desktop app
 

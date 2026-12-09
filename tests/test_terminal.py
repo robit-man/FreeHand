@@ -592,7 +592,7 @@ def test_every_command_is_in_a_help_group_and_in_the_usage_document(tmp_path):
         servers = next(i for i, line in enumerate(lines) if "/mcp" in line)
         assert lines.index("  Setup") < servers < lines.index("  Keys")
         keys = lines[lines.index("  Keys") + 1:]
-        assert len(keys) == {60: 10, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
+        assert len(keys) == {60: 11, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
 
 
 def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path, isolated_home, monkeypatch):

@@ -39,8 +39,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
-                      usercommands)
+from freehand import (__version__, brand, cli, connections, contextwindow, export, hooks, inputs, meter, session,
+                      style, tui, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -77,6 +77,7 @@ COMMAND_GROUPS = [
         "/skills": "the skills a new session here is told about",
         "/theme": "dark or light colours, or auto (the terminal's)",
         "/vim": "vim keys in the input, or back to the usual ones",
+        "/computer": "let the model use this computer's screen, mouse and keyboard, or stop (also for new sessions)",
         "/mouse": "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)",
         "/help": "commands and keys",
     }),
@@ -202,9 +203,10 @@ def status_text(agent: Agent) -> str:
 
 
 def context_share(agent: Agent) -> float | None:
-    """The share of the context window the last request used, or None before the first one."""
-    window, used = agent.cfg.get("context_window"), agent.meta.get("last_context_tokens") or 0
-    return min(1.0, used / window) if window and used else None
+    """The share of the context window the last request used: 0 before the first one when the window is known (an
+    empty bar shows how much there is), None when it is not."""
+    window, used = contextwindow.window(agent.cfg), agent.meta.get("last_context_tokens") or 0
+    return min(1.0, used / window) if window else None
 
 
 def footer_parts(agent: Agent) -> tuple[str, str]:
@@ -1320,7 +1322,7 @@ class Interactive:
         context (not its byte size: an image is hundreds of KB of base64 but only a couple thousand tokens). When the
         move is big enough to see it plays on the stage, and the stage's last line goes to the scrollback when it
         closes, with whatever the model printed meanwhile after it (True)."""
-        before, window, t1 = self.context_level(), self.agent.cfg.get("context_window"), data.get("tokens_after_est")
+        before, window, t1 = self.context_level(), contextwindow.window(self.agent.cfg), data.get("tokens_after_est")
         if before is None or not window or t1 is None:
             return False
         after = min(1.0, t1 / window)
@@ -1426,6 +1428,26 @@ class Interactive:
     def footer_parts(self) -> tuple[str, float | None, str]:
         head, tail = footer_parts(self.agent)
         return head, self.context_level(), tail
+
+    def context_window(self) -> int | None:
+        return contextwindow.window(self.agent.cfg)
+
+    def toggle_computer(self, arg: str = "") -> str:
+        """/computer: turn computer use on or off for this session (a harness note tells the model, or its first
+        message will) and for new ones."""
+        from freehand import computer
+        on = (arg == "on") if arg in ("on", "off") else not session.computer_on()
+        if on and not computer.available():
+            return "No display to use: start Freehand in a desktop session, or set FREEHAND_DISPLAY."
+        session.save_setting("computer", on)
+        os.environ["FREEHAND_COMPUTER"] = "1" if on else "0"
+        if not self.fresh:
+            self.agent.notes.append("[harness] " + computer.note(session.own_command() + " computer") if on else
+                                    "[harness] the user turned computer use off: do not use the screen, mouse or "
+                                    "keyboard any more.")
+        return ("Computer use on: the model can take screenshots and use the mouse and keyboard "
+                f"(`{session.own_command()} computer --help`). /computer turns it off." if on else
+                "Computer use off. /computer turns it on.")
 
     def interrupt(self) -> None:
         if self.busy:
@@ -2462,6 +2484,8 @@ class Interactive:
             session.save_setting("editor_mode", "vim" if on else "emacs")
             self.say("Vim keys in the input: Esc for normal mode (Esc there stops the model), i to type again. "
                      "/vim turns them off." if on else "The usual keys in the input again.", "dim")
+        elif cmd == "/computer":
+            self.say(self.toggle_computer(arg), "dim")
         elif cmd == "/mouse":
             on = (arg == "on") if arg in ("on", "off") else not tui.mouse_capture[0]
             tui.mouse_capture[0] = on

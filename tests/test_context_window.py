@@ -132,3 +132,59 @@ def test_every_claude_or_gpt_model_with_a_window_has_a_price():
     from freehand.runtime import agent
     missing = [m for m in session.CONTEXT_WINDOWS if m.startswith(("claude-", "gpt-")) and m not in agent.PRICING]
     assert not missing, missing
+
+
+def ollama(ps, show):
+    """A local Ollama answering /api/ps and /api/show with *ps* and *show*."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            send_json(self, 200, ps)
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            send_json(self, 200, show)
+
+        def log_message(self, *a):
+            pass
+    return serve(Handler)
+
+
+def test_an_ollama_models_window_is_what_the_server_loaded_it_with_then_its_parameter_then_its_limit():
+    from freehand import contextwindow
+    show = {"parameters": "temperature 0.7", "model_info": {"qwen4.context_length": 1048576}}
+    loaded = {"models": [{"name": "robit/qwen4:latest", "model": "robit/qwen4:latest", "context_length": 155648}]}
+    for ps, shown, want in ((loaded, show, 155648), ({"models": []}, show, 1048576),
+                            ({"models": []}, {**show, "parameters": "num_ctx 32768\ntop_k 20"}, 32768),
+                            ({"models": []}, {}, None)):
+        srv, url = ollama(ps, shown)
+        try:
+            assert contextwindow.ollama_window(url + "/v1", "robit/qwen4") == want
+        finally:
+            srv.shutdown()
+
+
+def test_the_footer_bar_says_how_full_the_context_is_and_how_big_it_is(monkeypatch):
+    from prompt_toolkit.history import InMemoryHistory
+    from prompt_toolkit.input import create_pipe_input
+    from freehand import contextwindow, style, tui
+    from repl_driver import wait_until
+    from test_tui_fixes import DARK, Sized, host, plain
+    assert [tui.window_text(n) for n in (131072, 155648, 200000, 1048576, 900)] == ["128K", "152K", "200K", "1M", "900"]
+    srv, url = ollama({"models": [{"name": "m:latest", "context_length": 131072}]}, {})
+    try:
+        monkeypatch.setitem(session.SERVICES["ollama"], "api_base", url + "/v1")
+        cfg = {"provider": "openai-chat", "api_base": url + "/v1", "model": "m"}
+        assert contextwindow.window(cfg) is None                            # asked in the background: never waits
+        wait_until(lambda: contextwindow.window(cfg) == 131072, what="the loaded window")
+        agent = type("A", (), {"cfg": cfg, "meta": {"last_context_tokens": 52429}})()
+        assert ui.context_share(agent) == pytest.approx(0.4, abs=0.001)
+        agent.meta["last_context_tokens"] = 0
+        assert ui.context_share(agent) == 0                                 # an empty bar before the first request
+    finally:
+        srv.shutdown()
+    area = tui.InputArea(host(footer_parts=lambda: ("m · high", 0.4, ""), context_window=lambda: 131072),
+                         commands={}, files=None, history=InMemoryHistory(), style=style.pt_style(DARK),
+                         input=create_pipe_input().__enter__(), output=Sized(120))
+    row = plain(area._footer())
+    assert row.startswith("  m · high") and row.rstrip().endswith("40% of 128K tokens") and "context " in row
+    assert len(row) == 120                                                  # the bar ends at the right edge

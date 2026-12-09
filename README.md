@@ -49,6 +49,7 @@ To install from this checkout, run `uv tool install --reinstall .` in the reposi
 | `freehand -c` | Continue the latest session in this directory |
 | `freehand --resume` | Pick a saved session |
 | `freehand web` | Open the browser interface |
+| `freehand --computer` | Let the session use this computer's screen, mouse and keyboard (`/computer` later) |
 
 Pass `--model MODEL` with `-p` if you have yet to save a model. [Commands and keyboard shortcuts](docs/usage.md)
 

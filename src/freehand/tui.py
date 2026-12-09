@@ -50,7 +50,7 @@ from freehand import meter
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
-             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"),
+             ("ctrl+g", "edit in $EDITOR"), ("ctrl+a", "select all"), ("alt+p", "switch model"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
@@ -102,11 +102,20 @@ class Host(Protocol):
 
     def activity(self) -> Fragments: ...
     def footer_parts(self) -> tuple[str, float | None, str]: ...
+    def context_window(self) -> int | None: ...         # tokens of context the model has (None: not known)
     def interrupt(self) -> None: ...
     def on_paste(self, data: str) -> str: ...
     def paste_image(self) -> str | None: ...
     def expand_last(self) -> None: ...
     def take_back(self) -> str | None: ...
+
+
+def window_text(tokens: int) -> str:
+    """A context window in a few characters: 131072 -> "128K", 1048576 -> "1M", 200000 -> "200K"."""
+    unit = 1024 if tokens % 1024 == 0 else 1000
+    if tokens >= unit * unit:
+        return f"{tokens / (unit * unit):.3g}M"
+    return f"{tokens / unit:.0f}K" if tokens >= unit else str(tokens)
 
 
 def fit(text: str, width: int) -> str:
@@ -1049,6 +1058,28 @@ class InputArea:
             text = self.buffer.text
             self.buffer.restore_document(Document(text[:start] + text[end:], start))
 
+        # text selected by dragging the mouse (or shift+arrows): Backspace or Delete takes the selection out, as in
+        # any editor, rather than one character beside the cursor; a placeholder the selection touches goes whole
+        selected = Condition(lambda: self.buffer.selection_state is not None)
+
+        @kb.add("backspace", filter=typing & selected)
+        @kb.add("delete", filter=typing & selected)
+        def _(event: Any) -> None:
+            self.buffer.copy_selection(_cut=True)
+
+        # what is typed over a selection takes its place (vi's normal mode keeps its own keys)
+        @kb.add(Keys.Any, filter=typing & selected & ~vi_navigation_mode)
+        def _(event: Any) -> None:
+            self.buffer.copy_selection(_cut=True)
+            self.buffer.insert_text(event.data)
+
+        # Ctrl+A selects the whole message at once (Home still goes to the start of the line)
+        @kb.add("c-a", filter=typing & ~menu & ~vi_navigation_mode)
+        def _(event: Any) -> None:
+            self.buffer.cursor_position = 0
+            self.buffer.start_selection(SelectionType.CHARACTERS)
+            self.buffer.cursor_position = len(self.buffer.text)
+
         @kb.add("c-z")
         def _(event: Any) -> None:
             # to the shell, as every terminal program goes (`fg` brings it back); it put a ^Z in the input
@@ -1342,6 +1373,8 @@ class InputArea:
         box = [t for t in pieces if "$" not in t]
         size = lambda frags: sum(get_cwidth(t) for _, t in frags)            # noqa: E731
         nominal = meter.bar_width(width, self.bar_kind) if level is not None else 0
+        tokens = getattr(self.host, "context_window", lambda: None)()
+        total = f" of {window_text(tokens)} tokens" if tokens else ""
 
         def build(n: int, with_cost: bool, with_hint: bool, with_box: bool) -> tuple[Fragments, Fragments, int, str]:
             label = "context " if n else f"{round(level * 100)}% context" if level is not None else ""
@@ -1349,6 +1382,8 @@ class InputArea:
             if n:
                 cells = meter.footer(level or 0.0, n, self.host.palette, self.bar_kind)
                 right += [("", " " * len(cells))] if self.slam else [(c.style(), c.ch) for c in cells]
+            if label and total:
+                right.append(("class:dim", total))
             for text in (cost if with_cost else []) + (box if with_box else []):
                 right.append(("class:dim", ("   " if right else "") + text))
             right.append(("", "  "))
