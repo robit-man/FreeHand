@@ -35,7 +35,8 @@ interrupt a turn, resume a session, or open the same conversation in a browser.
 ## Install
 
 The `freehand-local` npm package includes the Freehand Python wheel. On first launch, `uv` prepares its Python
-3.12 environment. Upgrade with `npm install -g freehand-local@latest`. Native Windows support is coming soon.
+3.12 environment. Sessions check npm once a day and install a newer release for the next launch
+(`"auto_update": false` in `config.json` turns that off); `/update` or `freehand update` installs one now. Native Windows support is coming soon.
 
 To install from this checkout, run `uv tool install --reinstall .` in the repository root.
 

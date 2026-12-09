@@ -26,7 +26,7 @@ freehand sessions         # list (--all), `sessions export <id> [-o page.html]`,
 freehand stats            # token use over the last 7 days, next to Codex and Claude Code from their local logs
 freehand doctor           # offline environment and security self-check (no API calls)
 freehand gc               # reclaim disk space under ~/.freehand (--days 30, --dry-run)
-freehand update           # upgrade with whichever tool installed Freehand
+freehand update           # upgrade with whichever tool installed Freehand (npm for freehand-local)
 ```
 
 When no connection is configured, start Ollama locally and run `freehand`. The terminal lists the models Ollama
@@ -110,6 +110,7 @@ sharing.
 | `/vim` | vim keys in the input, or the usual ones again (`editor_mode` in config) |
 | `/computer` | let the model use this computer's screen, mouse and keyboard, or stop ([Computer use](#computer-use)) |
 | `/mouse` | leave selection and scrolling to the terminal, or take them back (`mouse` in config) |
+| `/update` | install the newest `freehand-local` from npm now; `/update off` / `on`: whether sessions install a newer one by themselves (`auto_update` in config) |
 | `/export` | save the session as a self-contained web page |
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
 | `/new` (or `/clear`), `/rename` | start a fresh session (in the same folder, as trusted as this one), name this one |
@@ -408,5 +409,6 @@ By default, the model decides what to keep by editing its own transcript. To ena
 open **Settings → Context** in the browser or desktop app: turn on **Summarize automatically**, set where it
 starts (a token threshold), and choose how much recent context to keep. Save for new conversations, or for the current conversation and
 new defaults. A running turn finishes before the setting changes. Turning it off restores model-managed behavior
-for future requests; existing summaries remain. See [configuration](config.md#optional-context-compaction) for
+for future requests; existing summaries remain. While it is off, a last-resort fallback still summarizes once
+if the context would no longer fit the model's window. See [configuration](config.md#optional-context-compaction) for
 JSON settings, per-model overrides, archives, token estimates and the information that summaries may lose.

@@ -1219,9 +1219,11 @@ def update_command(prefix: Path, package_file: Path) -> list[str] | None:
 
 
 def cmd_update(args: argparse.Namespace) -> int:
-    if os.environ.get("FREEHAND_NPM_INSTALL") == "1":
-        print("Update this installation with `npm install -g freehand-local@latest`.")
-        return 0
+    from freehand import selfupdate
+    if selfupdate.from_npm():
+        rc, said = selfupdate.update_now()
+        print(said, file=sys.stderr if rc else sys.stdout)
+        return rc
     import freehand
     cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
     if cmd is None:
@@ -1373,7 +1375,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="clean trash and outputs older than this many days (default 30)")
     p.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting anything")
     p.set_defaults(func=cmd_gc)
-    sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)").set_defaults(
+    sub.add_parser("update", help="upgrade Freehand with the tool that installed it (npm, uv, pipx or pip)").set_defaults(
         func=cmd_update)
     p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
     p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. gemini, deepseek)")
