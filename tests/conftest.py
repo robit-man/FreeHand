@@ -1,9 +1,21 @@
 import argparse
 import hashlib
 import os
+import shutil
+import sys
 import warnings
+from pathlib import Path
 
 import pytest
+
+# Python reuses a .pyc whose recorded source mtime (whole seconds) and size still match, so an edit that keeps a
+# file's size within one second (a version bump: 0.1.4 -> 0.1.5) runs the old code. Tests start from the source:
+# old bytecode goes, and none is written, in this process or the Freehand processes the tests start.
+_ROOT = Path(__file__).resolve().parents[1]
+for _cache in [*(_ROOT / "src").rglob("__pycache__"), *(_ROOT / "tests").rglob("__pycache__")]:
+    shutil.rmtree(_cache, ignore_errors=True)
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 def shard(value):

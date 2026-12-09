@@ -225,6 +225,25 @@ def test_a_selection_in_the_input_goes_with_backspace_or_delete_and_ctrl_a_selec
     assert box == ["kept"]
 
 
+def test_with_the_mouse_left_to_the_terminal_shift_and_the_arrows_select_and_delete_takes_it_out():
+    with create_pipe_input() as inp:
+        area = tui.InputArea(host(footer_parts=lambda: ("m", None, "")), commands={}, files=None,
+                             history=InMemoryHistory(), style=style.pt_style(DARK), input=inp, output=Sized(80))
+        box = []
+        t = threading.Thread(target=lambda: box.append(area.read("keep this word")), daemon=True)
+        t.start()
+        wait_until(lambda: area.app.is_running, what="the input")
+        inp.send_text("\x1b[1;2D" * 5)                                     # Shift+Left five times: " word"
+        wait_until(lambda: area.buffer.selection_state is not None, what="a selection from the keyboard")
+        inp.send_text("\x7f")
+        wait_until(lambda: area.buffer.text == "keep this", what="the selection gone")
+        inp.send_text("\x1b[1;2H")                                         # Shift+Home: to the start
+        wait_until(lambda: area.buffer.selection_state is not None, what="selected to the start")
+        inp.send_text("\x1b[3~fresh\r")
+        t.join(10)
+    assert box == ["fresh"]
+
+
 # ---- 4. failures and retries ----------------------------------------------------------------------------------------
 def test_a_retry_counts_down_and_says_what_the_service_said():
     r = ui.Renderer(Console(file=io.StringIO()), live=True, draw_spinner=False)

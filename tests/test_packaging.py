@@ -174,3 +174,27 @@ def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path
     log.unlink()
     run(FREEHAND_INSTALL_SPEC=str(tmp_path / "checkout"))
     assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text()
+
+
+def test_the_version_script_sets_all_four_places_and_clears_stale_bytecode(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    for rel in ("src/freehand/__init__.py", "src/freehand/runtime/agent.py", "desktop/package.json",
+                "desktop/package-lock.json"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / rel, tmp_path / rel)
+    stale = tmp_path / "src/freehand/__pycache__/__init__.cpython-312.pyc"
+    stale.parent.mkdir()
+    stale.write_bytes(b"old")
+    script = root / "scripts/bump-version.py"
+    subprocess.run([sys.executable, str(script), "9.8.7", "--root", str(tmp_path)], check=True, capture_output=True)
+    assert '__version__ = "9.8.7"' in (tmp_path / "src/freehand/__init__.py").read_text()
+    assert 'VERSION = "9.8.7"' in (tmp_path / "src/freehand/runtime/agent.py").read_text()
+    assert json.loads((tmp_path / "desktop/package.json").read_text())["version"] == "9.8.7"
+    lock = json.loads((tmp_path / "desktop/package-lock.json").read_text())
+    assert lock["version"] == lock["packages"][""]["version"] == "9.8.7"
+    assert not stale.parent.exists()
+    bad = subprocess.run([sys.executable, str(script), "01.2.3", "--root", str(tmp_path)], capture_output=True)
+    assert bad.returncode != 0

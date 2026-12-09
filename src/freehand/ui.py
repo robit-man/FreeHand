@@ -2493,7 +2493,8 @@ class Interactive:
             self.refresh()
             self.say("Mouse on: the wheel scrolls the conversation and a drag copies (Option-drag selects as the "
                      "terminal does). /mouse turns it off." if on else
-                     "Mouse off: select and copy as the terminal does; PgUp and PgDn scroll. /mouse turns it on.",
+                     "Mouse off: select and copy as the terminal does; PgUp and PgDn scroll. In the input, Shift+arrows "
+                     "or Ctrl+A select text to delete or replace. /mouse turns it on.",
                      "dim")
         elif cmd == "/fork":
             self.fork()
@@ -2572,13 +2573,22 @@ class Interactive:
         rows = [("Continue with ChatGPT", "your Plus or Pro plan; opens the browser"),
                 ("Paste an OpenAI API key", "kept in auth.json, never shown"),
                 ("Paste an Anthropic API key", "for Claude models; kept the same way"),
-                ("Another service: OpenRouter, DeepSeek, Gemini…", "paste its API key; or a gateway or local server"),
+                ("Paste an OpenRouter API key", "one key for hundreds of models: Claude, GPT, Gemini, Qwen…"),
+                ("Another service: DeepSeek, Gemini, Kimi…", "paste its API key; or a gateway or local server"),
                 ("Continue with GitHub Copilot", "your Copilot subscription; requires the optional official SDK")]
         pick = self.select("Set up Freehand" if missing else "Sign in", rows, filterable=False,
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
         if pick == 3:
-            other = [k for k in (*cli.KEY_SERVICES, *cli.GOOGLE_SERVICES) if k not in ("openai", "anthropic")]
+            if self.login_key("openrouter", default=True):
+                self.pick_service_model("openrouter")
+            ready = self.adopt_credentials()
+            if not ready and not missing:
+                self.say("New sessions use OpenRouter: /new starts one here.", "dim")
+            return ready or not missing
+        if pick == 4:
+            other = [k for k in (*cli.KEY_SERVICES, *cli.GOOGLE_SERVICES)
+                     if k not in ("openai", "anthropic", "openrouter")]
             rows = [((cli.KEY_SERVICES.get(k) or cli.GOOGLE_SERVICES[k])[0],
                      str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
             rows.append(("A gateway or a local server", "LiteLLM, Ollama, vLLM: how to set one up"))
@@ -2597,7 +2607,7 @@ class Interactive:
                      "that serves several model families. `freehand login --key-env NAME` saves its key.\n"
                      f"How to: docs/gateway.md · {GATEWAY_DOC}")
             return not missing
-        if pick == 4:
+        if pick == 5:
             import argparse
             from freehand.runtime import copilot
             # The question `freehand login copilot` asks, put before any device code is shown.
@@ -2686,28 +2696,28 @@ class Interactive:
         if problem:
             self.say(problem, "dim")
 
-    def login_key(self, service: str, default: bool = False) -> None:
+    def login_key(self, service: str, default: bool = False) -> bool:
         """Ask for an API key without showing it and save it in auth.json: it goes from the masked field to the
         store and is never printed, logged or put in the input's history. *default*: the service was picked by
         name, so new sessions use it without a second question."""
         label, provider, name = cli.KEY_SERVICES[service]
         places = self.ask_places(service, label)
         if places is None:
-            return
+            return False
         preset = session.SERVICES.get(service) or {}
         model = None
         if preset.get("deployment"):
             model = self.ask(f"{label} deployment name", "The name the model was given when it was deployed.",
                              default=str(preset.get("model") or ""))
             if not (model or "").strip():
-                return
+                return False
             model = model.strip()
         where = short_path(auth.Store().path)
         key = self.secret(f"{label} API key", f"Paste or type it; it is not shown. It is saved in {where}, which "
                                               "only your account can read.")
         if not key:
             self.say("No key given; nothing was saved.", "dim")
-            return
+            return False
         said, other_default = cli.save_key(label, provider, name, key, default=default, service=service,
                                            places=places, model=model)
         del key
@@ -2724,6 +2734,33 @@ class Interactive:
             where = short_path(session.settings_path())
             gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""
             self.say(f"New sessions use {label}{gone}.", "dim")
+        return True
+
+    def pick_service_model(self, service: str) -> None:
+        """Right after a key is saved: the models the service lists, to pick the one new sessions use (Esc keeps the
+        preset). Their context windows are cached on the way, for the footer's bar."""
+        label, provider, name = cli.KEY_SERVICES[service]
+        base = str(session.SERVICES[service]["api_base"])
+        try:
+            done, got = self.wait(f"Loading {label}'s models",
+                                  lambda: session.refresh_models(providers.api_key(name) or "", base, provider))
+        except Exception:  # noqa: BLE001  an unreachable list leaves the preset model, said below
+            done, got = False, None
+        if not done or not got:
+            self.say(f"Could not list {label}'s models; /model NAME picks one later.", "dim")
+            return
+        preset = str(session.SERVICES[service].get("model") or "")
+        models = [m for m in got if m.get("slug")]
+        models.sort(key=lambda m: m["slug"] != preset)                     # the preset first, then as listed
+        rows = [(str(m["slug"]), " · ".join(x for x in (str(m.get("display_name") or ""), (
+            f"{tui.window_text(int(m['context_window']))} context" if m.get("context_window") else "")) if x))
+                for m in models]
+        pick = self.select(f"{label} model", rows, subtitle="Used by new sessions · type to filter · Esc keeps "
+                                                            f"{preset or 'the preset'}")
+        if pick is None:
+            return
+        session.save_setting("model", rows[pick][0])
+        self.say(f"New sessions use {rows[pick][0]} on {label}.", "dim")
 
     def adopt_credentials(self) -> bool:
         """After a sign-in: can this session use it? One that has not said anything yet and was made for another

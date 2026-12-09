@@ -50,6 +50,8 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
 - A change in behaviour comes with a test. Never call a real model API from a test.
 - The version lives in four places that must match: `__version__` in `src/freehand/__init__.py`, `VERSION` in
   `src/freehand/runtime/agent.py`, `version` in `desktop/package.json`, and `desktop/package-lock.json`.
+  `python3 scripts/bump-version.py X.Y.Z` sets all four and clears stale bytecode (a same-length version written
+  within one second would otherwise keep importing the old one).
 - Do not edit `CHANGELOG.md` in ordinary pull requests; maintainers update it at release time to avoid merge conflicts.
 - Lines are at most 120 characters. Comments say why, not what.
 - Never write credentials, tokens or the contents of `~/.freehand/auth.json` to a log, transcript or test fixture.

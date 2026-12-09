@@ -285,7 +285,7 @@ def test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal():
         assert len({line.index(" ", 4) for line in menu[:-1]}) > 0
         keys = plain(area._help()).split("\n")
         assert all(get_cwidth(line) <= columns for line in keys)
-        assert len(keys) == {60: 9, 80: 9, 120: 6}[columns]                           # two columns, then three
+        assert len(keys) == {60: 10, 80: 10, 120: 7}[columns]                           # two columns, then three
         assert sum(line.count(key) for line in keys for key, _ in tui.SHORTCUTS[:3]) >= 3
     selected = [st for st, t in area._menu() if t.startswith("/diff")]
     assert selected == ["class:suggest.selected"]
@@ -383,13 +383,54 @@ def test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_
     assert "sk-ant-never-shown" not in drv.out
 
 
+def test_openrouter_is_one_choice_away_and_asks_for_the_key_then_the_model(tmp_path, isolated_home, monkeypatch):
+    from http.server import BaseHTTPRequestHandler
+
+    from fakes import send_json
+    from test_runtime import serve
+    listed = {"data": [{"id": "anthropic/claude-opus-5.5", "name": "Claude Opus 5.5", "context_length": 200000},
+                       {"id": "qwen/qwen4-235b", "name": "Qwen4 235B", "context_length": 262144}]}
+    keys = []
+
+    class Models(BaseHTTPRequestHandler):
+        def do_GET(self):
+            keys.append(self.headers.get("Authorization"))
+            send_json(self, 200, listed)
+
+        def log_message(self, *a):
+            pass
+    server, url = serve(Models)
+    monkeypatch.setitem(session.SERVICES["openrouter"], "api_base", url + "/api/v1")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    try:
+        drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
+        drv.asked("Set up Freehand")
+        drv.send("\x1b[B" * 3 + "\r")                              # Paste an OpenRouter API key
+        drv.asked("OpenRouter API key")
+        drv.send("sk-or-never-shown\r")
+        drv.asked("OpenRouter model")                               # the models it lists, the preset first
+        drv.send("qwen\r")                                          # typed to filter
+        drv.back()
+        assert providers.api_key("OPENROUTER_API_KEY") == "sk-or-never-shown"
+        assert keys and keys[-1] == "Bearer sk-or-never-shown"
+        cfg = drv.app.agent.cfg
+        assert cfg["provider"] == "openai-chat" and cfg["api_base"] == url + "/api/v1"
+        assert cfg["model"] == "qwen/qwen4-235b" and session.credentials_problem(cfg) is None
+        assert "sk-or-never-shown" not in drv.out
+        drv.quit()
+    finally:
+        server.shutdown()
+
+
 def test_a_first_start_can_pick_a_service_like_deepseek_and_the_session_uses_it(tmp_path, isolated_home, monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     work = tmp_path / "work"
     work.mkdir()
     drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.send("\x1b[B" * 4 + "\r")                               # another service
     drv.asked("Which service?")
     drv.send("deepseek\r")
     drv.asked("DeepSeek API key")
@@ -410,7 +451,7 @@ def test_a_first_start_can_pick_amazon_bedrock_and_name_its_region(tmp_path, iso
     work.mkdir()
     drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.send("\x1b[B" * 4 + "\r")                               # another service
     drv.asked("Which service?")
     drv.send("amazon bedrock\r")
     drv.asked("Amazon Bedrock region")
@@ -433,7 +474,7 @@ def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deploymen
     work.mkdir()
     drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.send("\x1b[B" * 4 + "\r")                               # another service
     drv.asked("Which service?")
     drv.send("azure openai\r")
     drv.asked("Azure OpenAI resource")
@@ -463,7 +504,7 @@ def test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for(tmp_
     work.mkdir()
     drv = Session(session.create(work, interactive=True, overrides={"provider": providers.RESPONSES}), work)
     drv.asked("Set up Freehand")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.send("\x1b[B" * 4 + "\r")                               # another service
     drv.asked("Which service?")
     drv.send("google vertex\r")
     drv.asked("Google Vertex AI project")
@@ -511,7 +552,7 @@ def test_login_lists_the_ways_and_esc_leaves_everything_as_it_was(tmp_path, isol
     said(drv, "Nothing to sign requests with yet: /login brings the choices back.")
     drv.send("/login\r")
     drv.asked("Set up Freehand")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service: a gateway or a local server
+    drv.send("\x1b[B" * 4 + "\r")                               # another service: a gateway or a local server
     drv.asked("Which service?")
     drv.send("gateway\r")
     drv.back()

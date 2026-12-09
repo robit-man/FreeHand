@@ -6,6 +6,22 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-08 (freehand-local)
+
+### Added
+- Computer use from bash: `freehand computer` takes screenshots, clicks, drags, types, presses keys and scrolls.
+  Every action prints a fresh screenshot and the text on screen with positions. `find` gives click points of
+  visible text, `grid` enlarges numbered cells to aim, and `view` (or `--view`) shows a screenshot to the model.
+  `freehand --computer` or `/computer` turns it on; `FREEHAND_DISPLAY` aims at another display.
+- The footer's bar shows how full the context is and how large ("42% of 140K tokens"). For local Ollama the
+  window is the size Ollama loaded the model with.
+- In the input, Backspace, Delete or Ctrl+D takes out a selection, typing replaces it, and Ctrl+A selects
+  everything. Shift+arrows select from the keyboard, also with `/mouse` off.
+- OpenRouter is a choice of its own in `/login`: paste the key, then pick one of the models OpenRouter lists
+  (filter by typing); their context windows feed the footer's bar.
+- `scripts/bump-version.py X.Y.Z` sets the version in all four places and clears stale bytecode, and the tests
+  start from the source, never from old bytecode.
+
 ## [0.1.4] - 2026-12-08
 
 ### Added

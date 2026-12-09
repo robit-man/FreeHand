@@ -1141,7 +1141,9 @@ class InputArea:
 
         @kb.add("c-d", filter=typing)
         def _(event: Any) -> None:
-            if self.buffer.text:
+            if self.buffer.selection_state is not None:      # Ctrl+A then Ctrl+D: the selection, as Delete does
+                self.buffer.copy_selection(_cut=True)
+            elif self.buffer.text:
                 self.buffer.delete(1)
             elif self.host.busy and time.time() - self.last_ctrl_d > 3.0:
                 # said here, not in the conversation: it is about this key, not about the work

@@ -80,6 +80,7 @@ the one Ollama loaded it with, not the model's own limit.
 | Alt+Enter, Ctrl-J | new line (Shift+Enter too, in terminals that tell it apart) |
 | Ctrl-A | select the whole message; Backspace or Delete then clears it, and typing replaces it |
 | drag, then Backspace or Delete | take out the text you selected with the mouse (typing replaces it) |
+| Shift+arrows, Shift+Home/End | select from the keyboard, also with `/mouse` off (the terminal then owns the mouse) |
 | Ctrl-G, Ctrl-X Ctrl-E | write the message in `$VISUAL` or `$EDITOR`; what is saved comes back to send |
 | Ctrl-Z | suspend to the shell; `fg` brings it back |
 | Esc, Ctrl-C | stop the turn (the model call and the running command); the model keeps what it had written |
