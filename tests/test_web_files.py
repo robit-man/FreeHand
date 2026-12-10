@@ -107,14 +107,10 @@ def test_links_escape_attributes_and_keep_web_links_and_code_labels():
     ("https://build.corp.example.com/", None), ("https://wiki.internal/", None), ("https://box.ts.net/", None),
     ("http://intranet/", None), ("https://site.test/", None),
 ])
-def test_web_links_show_a_site_icon_only_for_public_hosts(href, icon):
+def test_web_links_get_the_local_globe_and_fetch_nothing(href, icon):
     html = markdown(f"[docs]({href})")
     assert 'class="web-link"' in html and "data-file=" not in html
-    if icon:
-        assert f'src="https://www.google.com/s2/favicons?domain={icon}&amp;sz=32"' in html
-        assert 'referrerpolicy="no-referrer"' in html
-    else:
-        assert "<img" not in html and "google" not in html and 'class="i web-icon"' in html
+    assert "<img" not in html and "google" not in html and 'class="i web-icon"' in html
 
 
 @pytest.mark.parametrize("href, brand", [
@@ -137,10 +133,8 @@ def test_a_users_own_site_on_a_code_host_keeps_its_own_icon():
 
 def test_web_link_icon_keeps_its_first_character_and_bare_addresses_get_one_too():
     html = markdown("see https://pypi.org/a and [**x**](https://pypi.org/b) and [é](https://pypi.org/c)")
-    assert html.count('class="web-icon web-favicon"') == 3
-    assert ('sz=32" data-host="pypi.org" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false">'
-            'https://</span>') in html
-    assert 'draggable="false">é</span>' in html
+    assert html.count('class="i web-icon"') == 3 and "<img" not in html
+    assert "https://</span>" in html and "é</span>" in html
     assert "<img" not in markdown("[file](notes/a.md)")
 
 
@@ -390,33 +384,11 @@ def test_file_links_in_saved_and_streaming_replies(chrome_page, tmp_path, launch
         httpd.server_close()
 
 
-def test_a_site_icon_that_fails_becomes_the_globe_and_stays_one(chrome_page, tmp_path):
-    httpd, hub = server.make_server(tmp_path, 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        chrome_page.navigate(server.address(httpd, hub))
-        chrome_page.wait_for("typeof markdown === 'function' && typeof faviconFailed === 'object'")
-        # an image that cannot decode stands in for an offline or blocked icon service
-        chrome_page.eval("""(() => {
-          const box = document.createElement('div'); box.id = 'favicon-box';
-          box.innerHTML = markdown('[docs](https://pypi.org/a)');
-          document.body.append(box);
-          box.querySelector('img.web-favicon').src = 'data:image/png;base64,AAAA';
-        })()""")
-        chrome_page.wait_for("Boolean(document.querySelector('#favicon-box svg.web-icon'))")
-        assert chrome_page.eval("document.querySelector('#favicon-box img') === null")
-        assert chrome_page.eval("faviconFailed.has('pypi.org') && !markdown('[r](https://pypi.org/b)')"
-                                ".includes('<img')")
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-
-
-def test_the_page_may_load_site_icons_and_nothing_else_remote(tmp_path):
+def test_the_page_loads_nothing_remote(tmp_path):
     c = Client(tmp_path / "project")
     try:
         policy = c.raw("/")[0]["Content-Security-Policy"]
     finally:
         c.close()
-    assert "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com;" in policy
+    assert "img-src 'self' data: blob:;" in policy and "google" not in policy
     assert "default-src 'self';" in policy

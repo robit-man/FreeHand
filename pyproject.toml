@@ -29,8 +29,8 @@ requires-python = ">=3.10"
 dependencies = ["prompt_toolkit>=3.0.43", "rich>=13.7", "anthropic>=1.13,<2"]
 
 [project.urls]
-Homepage = "https://github.com/microsoft/FreeHand"
-Issues = "https://github.com/microsoft/FreeHand/issues"
+Homepage = "https://github.com/robit-man/FreeHand"
+Issues = "https://github.com/robit-man/FreeHand/issues"
 
 [project.scripts]
 freehand = "freehand.cli:main"

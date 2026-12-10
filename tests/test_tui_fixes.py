@@ -392,7 +392,7 @@ def test_new_starts_on_a_clean_page_and_keeps_this_processes_model_and_effort(tm
         cfg = drv.app.agent.cfg
         assert cfg["reasoning_effort"] == "low" and cfg["model"] == "fake-small"
         after = drv.out.split("› /new", 1)[1]
-        assert "─" * 50 in after and "Freehand" in after                         # a rule, then the welcome
+        assert "─" * 50 in after and "workspace" in after                        # a rule, then the header
         drv.quit()
     finally:
         srv.close()

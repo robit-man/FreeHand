@@ -52,10 +52,8 @@ function fileIcon(path) {
 }
 
 // ---- web links ------------------------------------------------------------------------------------------------------
-// A web link starts with its site's icon, so it reads as a link and not as coloured text. Icons come from Google's
-// favicon service; a host that names something on this machine or a private network never leaves the page, and gets
-// the local globe, as does a site whose icon failed to load (`faviconFailed` is filled by the page).
-const faviconFailed = new Set();
+// A web link starts with an icon drawn here, so it reads as a link and not as coloured text: a code host's own
+// mark, or the local globe. Nothing is fetched to draw it.
 const PRIVATE_SUFFIXES = ("localhost local localdomain home.arpa arpa ts.net alt corp example home internal intranet "
   + "invalid lan onion private test").split(" ");
 const INTERNAL_LABELS = new Set(["corp", "internal", "intranet"]);
@@ -138,10 +136,8 @@ function webIcon(href) {
     return `<svg class="web-icon brand-${brand}" viewBox="0 0 24 24" aria-hidden="true">`
       + `<path fill="currentColor" d="${BRAND_PATHS[brand]}"></path></svg>`;
   }
-  if (!host || faviconFailed.has(host)) return glyph("globe", "i web-icon");
-  const src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&amp;sz=32`;
-  return `<img class="web-icon web-favicon" src="${src}" data-host="${host}" alt="" loading="lazy"`
-    + ` referrerpolicy="no-referrer" draggable="false">`;
+  // No remote favicon service: each link's domain would be sent to a third party.
+  return glyph("globe", "i web-icon");
 }
 
 // The icon and the first character (a bare address's scheme) share a line: an icon alone at a line's end is no link.

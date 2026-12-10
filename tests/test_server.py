@@ -927,10 +927,10 @@ def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path)
     script = md + "\nconsole.log(markdown('Here: ![the chart](out/chart.png) and ![x](https://example.com/a.png)'));"
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
     assert '<img class="md-img" alt="the chart" data-path="out/chart.png">' in out
-    # the picture on the web is not fetched; the link carries only its site's icon
+    # the picture on the web is not fetched, nor its site's icon from a favicon service: a local globe
     web = out.split(" and ")[1]
     assert 'class="web-link" href="https://example.com/a.png"' in web and 'src="https://example.com' not in web
-    assert web.count("<img") == 1 and 'class="web-icon web-favicon"' in web
+    assert "<img" not in web and "google.com" not in web and 'web-icon' in web
 
 
 def test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping(tmp_path, client, monkeypatch):

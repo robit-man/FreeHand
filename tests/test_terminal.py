@@ -104,32 +104,26 @@ def test_the_spectrum_is_for_the_mark_and_the_context_bar_is_one_calm_colour():
         assert {c.fg for c in half[:12]} == {p["accent"].lower()} and {c.fg for c in half[12:24]} == {p["rule"]}
 
 
-def test_the_welcome_is_the_logos_f_the_name_and_the_slogan(tmp_path, monkeypatch):
+def test_the_header_is_the_ouroboros_and_what_this_session_is(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-in-the-environment")
     d = session.create(tmp_path, interactive=True, overrides={"provider": providers.RESPONSES})
     app = ui.Interactive(d, tmp_path, pt_output=DummyOutput())
     buf = io.StringIO()
     app.print_banner(Console(file=buf, force_terminal=False, width=80))
-    lines = buf.getvalue().splitlines()
+    text = buf.getvalue()
+    lines = text.splitlines()
     assert len(lines) == len(brand.MARK) and all(get_cwidth(line) <= 80 for line in lines)
-    assert all(mark in line for mark, line in zip(brand.MARK, lines))            # the f, a row each
-    assert "Freehand  v" in lines[1] and lines[2].endswith("Give the model a freehand!")
-    assert "gpt-6.1-sol" in lines[4] and "sandbox" not in lines[4] and lines[5].strip()
-    assert all(len(a) == len(b) and all((x == " ") == (y == " ") for x, y in zip(a, b))
-               for a, b in zip(brand.MARK, brand.ALONG))                         # a place on the stroke for each cell
-
-    quiet = brand.slogan(DARK)                                                   # grey and slanted: no rainbow text
-    assert not quiet.spans and quiet.style.italic and quiet.style.color.triplet.hex == DARK["dim"].lower()
-    mark = brand.mark(LIGHT)
-    assert mark[3].spans[0].style.color.triplet.hex == meter.ramp(meter.spectrum(LIGHT), 1 / 35)   # the left tip
-    assert mark[3].spans[-1].style.color.triplet.hex == LIGHT["s8"].lower()                         # the right one
+    assert all(mark.rstrip() in line for mark, line in zip(brand.MARK, lines))   # the snake, a row each, top left
+    for label in ("session", "workspace", "model", "provider", "version"):
+        assert label in text
+    assert "gpt-6.1-sol" in text and "new · " in text
+    assert "Freehand" not in text and "Give the model" not in text               # no name, no slogan
 
     narrow = io.StringIO()
     app.print_banner(Console(file=narrow, force_terminal=False, width=30))
-    words = "\n".join(t.plain for t in brand.banner(DARK, "1.0", [Text("about")], drawn=False))
-    for text in (narrow.getvalue(), words):                                      # no room, or no braille: the words
-        assert "Freehand" in text and "Give the model a freehand!" in text
-        assert not any(ch in text for row in brand.MARK for ch in row if ch != " ")
+    words = "\n".join(t.plain for t in brand.banner([("model", Text("m"))], drawn=False))
+    for text in (narrow.getvalue(), words):                                      # no room: only the rows
+        assert "model" in text and "<:" not in text
 
 
 # ---- what a turn leaves on screen -------------------------------------------------------------------------------- #

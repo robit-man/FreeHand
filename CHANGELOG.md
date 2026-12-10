@@ -6,6 +6,24 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-09 (freehand-local)
+
+### Changed
+- The terminal header is a monochrome ouroboros with the session beside it: new or resumed (and how many turns),
+  the workspace, the model and effort, the provider and context window, and the version.
+- Web links show a local icon. Nothing is fetched from Google's favicon service, and the page's CSP allows no
+  remote images.
+- `freehand update` for a pip install, the install script and the Windows hint point at robit-man/FreeHand.
+
+### Removed
+- Upstream's CODEOWNERS, which added an upstream maintainer as owner of changes in this fork.
+
+## [0.1.7] - 2026-12-09 (freehand-local)
+
+### Changed
+- Local Ollama sessions compact against the context the server actually loaded (from `/api/ps`), not the model's
+  metadata limit.
+
 ## [0.1.6] - 2026-12-09 (freehand-local)
 
 ### Added

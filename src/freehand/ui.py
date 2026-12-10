@@ -89,7 +89,7 @@ NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
-GATEWAY_DOC = "https://github.com/microsoft/FreeHand/blob/main/docs/gateway.md"
+GATEWAY_DOC = "https://github.com/robit-man/FreeHand/blob/main/docs/gateway.md"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
 ELBOW = INDENT = " │    "                              # tool output and diffs, under the thread
@@ -1604,24 +1604,25 @@ class Interactive:
             self.replay()
 
     def print_banner(self, c: Console) -> None:
-        """The logo's f with the name and the slogan beside it, then what this session is: the model and the
-        sign-in, and the folder. Where the row is too short the sign-in goes first, then the provider: the model is
-        what a glance is for. A long folder keeps its end, which is what tells it apart."""
+        """The ouroboros, and beside it what this session is: new or resumed, the workspace, the model and how
+        requests are signed. A long folder keeps its end, which is what tells it apart."""
         cfg, plan = self.agent.cfg, plan_text(self.agent).split(" · Manage")[0].removeprefix("Using ")
         provider = str(cfg.get("provider") or "openai-responses")
-        drawn = not c.options.ascii_only and c.width >= brand.WIDTH + 24      # the f needs braille, and some room
-        room = c.width - (brand.WIDTH + 5 if drawn else 2) - 1
-        parts = [str(cfg.get("model")), str(cfg.get("reasoning_effort"))]
-        extra = ([provider] if provider != "openai-responses" else []) + [plan]
-        while extra and tui.get_cwidth(" · ".join(parts + extra)) > room:
-            extra.pop()
-        about = Text(" · ".join(parts + extra), style="dim")
+        drawn = c.width >= brand.WIDTH + 30
+        room = c.width - (brand.WIDTH + 5 if drawn else 2) - 12
+        turns = sum(1 for item in self.agent.items if item.get("role") == "user" and item.get("type") in (None, "message"))
+        state = f"resumed · {turns} turn{'s' if turns != 1 else ''}" if self.resumed and self.agent.items else "new"
         where = short_path(self.cwd)
         if tui.get_cwidth(where) > room:
             where = "…" + tui.cells(where, tui.get_cwidth(where) - room + 1, tui.get_cwidth(where))
-        lines = [about, Text(where, style="dim")]
-        c.print(Deferred(lambda: Group(*brand.banner(self.renderer.p, __version__, lines, drawn=drawn))),
-                overflow="ellipsis", no_wrap=True)
+        model = " · ".join(str(x) for x in (cfg.get("model"), cfg.get("reasoning_effort")) if x)
+        window = f"{int(cfg['context_window']):,} tokens" if cfg.get("context_window") else ""
+        rows = [("session", Text(f"{state} · {self.dir.name}")),
+                ("workspace", Text(where)),
+                ("model", Text(model)),
+                ("provider", Text(" · ".join(x for x in (provider, plan, window) if x))),
+                ("version", Text(__version__, style="dim"))]
+        c.print(Deferred(lambda: Group(*brand.banner(rows, drawn=drawn))), overflow="ellipsis", no_wrap=True)
 
     def replay(self, resumed: bool = True, every: bool = False) -> None:
         """The conversation so far, drawn as it looked live: each turn closed by its receipt ("Worked for …", as
