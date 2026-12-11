@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +41,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, contextwindow, export, hooks, inputs, meter, selfupdate,
-                      session, style, tui, usercommands)
+from freehand import (__version__, brand, cli, connections, contextwindow, export, goals, hooks, inputs, meter,
+                      selfupdate, session, style, tui, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -60,6 +61,7 @@ COMMAND_GROUPS = [
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
     }),
     ("Session", {
+        "/goal": "keep working toward an objective · /goal pause, resume, clear, or budget N",
         "/new": "start a new session in this directory",
         "/resume": "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)",
         "/rename": "give this session a title",
@@ -1269,7 +1271,7 @@ class Interactive:
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+               "/mouse", "/goal"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1322,6 +1324,8 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self.goal_file = goals.GoalFile(session_dir)
+        self.goal_state: goals.Goal | None = None
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1330,6 +1334,9 @@ class Interactive:
             self.prefill = first
 
     def open(self, session_dir: Path) -> None:
+        self.goal_file.close()
+        self.goal_file = goals.GoalFile(session_dir)
+        self.goal_state = None
         self.dir = session_dir
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -1345,6 +1352,7 @@ class Interactive:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self.load_goal()
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
@@ -1477,6 +1485,8 @@ class Interactive:
 
     def footer_parts(self) -> tuple[str, float | None, str]:
         head, tail = footer_parts(self.agent)
+        if goal := self.goal_state:
+            head += f" · goal {goal.status}"
         return head, self.context_level(), tail
 
     def context_window(self) -> int | None:
@@ -1506,6 +1516,9 @@ class Interactive:
     def interrupt(self) -> None:
         if self.busy:
             self.stopping = True
+            with self.queue_lock:
+                if (goal := self.goal_state) and goal.status == "active" and self.goal_file.lock is not None:
+                    self.change_goal(replace(goal, status="paused", detail="Interrupted by the user."))
             self.refresh()
             self.agent.cancel()
 
@@ -1587,7 +1600,7 @@ class Interactive:
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
-                             vim=settings.get("editor_mode") == "vim")
+                             vim=settings.get("editor_mode") == "vim", on_idle=self.schedule_goal)
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
         return area
@@ -1730,6 +1743,8 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            with self.queue_lock:
+                self.goal_file.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1941,7 +1956,119 @@ class Interactive:
                 for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
         return {**COMMANDS, **mine}
 
-    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
+    def load_goal(self) -> None:
+        try:
+            self.goal_state = self.goal_file.load()
+            if self.goal_state and self.goal_state.status == "active" and self.goal_file.acquire():
+                self.goal_state = self.goal_file.load()
+                if (goal := self.goal_state) and goal.in_flight:
+                    self.change_goal(goal.finish("", used_tools=False, succeeded=False))
+        except (OSError, ValueError) as exc:
+            self.goal_state = None
+            self.say(f"Could not load the session goal. {exc}", "warn")
+
+    def change_goal(self, goal: goals.Goal | None) -> bool:
+        try:
+            self.goal_file.save(goal)
+        except OSError as exc:
+            if self.goal_state is not None:
+                self.goal_state = replace(self.goal_state, status="paused")
+            self.say(f"Could not save the session goal. {exc}", "err")
+            return False
+        self.goal_state = goal
+        self.refresh()
+        return True
+
+    def goal_command(self, arg: str) -> None:
+        with self.queue_lock:
+            try:
+                current = self.goal_file.load()
+                if arg in ("", "status"):
+                    self.show_goal(current)
+                    return
+                if not self.goal_file.acquire():
+                    self.say("This goal is open in another terminal.", "warn")
+                    return
+                current = self.goal_file.load()
+            except (OSError, ValueError) as exc:
+                self.say(f"Could not open the session goal. {exc}", "err")
+                return
+            if arg == "clear":
+                if self.change_goal(None):
+                    self.say("Goal cleared.", "dim")
+                return
+            action, _, value = arg.partition(" ")
+            if action in ("pause", "resume", "budget"):
+                if current is None:
+                    self.show_goal(None)
+                    return
+                if action == "pause" and not value and current.status == "active":
+                    current = replace(current, status="paused", detail="Paused by the user.")
+                elif action == "resume" and not value and current.status in ("paused", "blocked", "budget-limited"):
+                    if current.turns >= current.budget:
+                        self.say("Increase the turn budget with /goal budget N first.", "warn")
+                        return
+                    current = replace(current, status="active", detail="", in_flight=current.in_flight and self.busy)
+                elif action == "budget" and re.fullmatch(r"[1-9][0-9]{0,8}", value.strip()):
+                    current = replace(current, budget=int(value))
+                else:
+                    self.show_goal(current)
+                    return
+            elif current and current.status != "complete":
+                self.say("This session already has a goal. Use /goal clear to replace it.", "warn")
+                return
+            else:
+                current = goals.Goal.start(self.expand_pastes(arg))
+            if self.change_goal(current):
+                self.show_goal(current)
+
+    def show_goal(self, goal: goals.Goal | None) -> None:
+        if goal is None:
+            self.say("No goal in this session. /goal OBJECTIVE starts one.", "dim")
+            return
+        self.say(f"Goal {goal.status} · {goal.turns}/{goal.budget} turns\n{goal.objective}"
+                 + (f"\n{goal.detail}" if goal.detail else ""), "ok" if goal.status == "complete" else "dim")
+
+    def schedule_goal(self) -> None:
+        prompt = self.prompt
+        if self.goal_state and self.goal_state.status == "active" and prompt and prompt.app.loop is not None:
+            with contextlib.suppress(RuntimeError):
+                prompt.app.loop.call_soon_threadsafe(self.continue_goal)
+
+    def continue_goal(self) -> None:
+        """Called on the input loop after a turn, when opening the input, or when a draft is cleared."""
+        with self.queue_lock:
+            goal, prompt = self.goal_state, self.prompt
+            if (not goal or goal.status != "active" or goal.in_flight or self.goal_file.lock is None
+                    or self.busy or self.queued or self.asking or self.prefill or not prompt
+                    or not prompt.app.is_running or prompt.app.is_done or prompt.buffer.text or prompt.finding):
+                return
+            detail = session.credentials_problem(self.agent.cfg)
+            if not detail and session.uses_ollama(self.agent.cfg) and not self.agent.cfg.get("model"):
+                detail = "Choose an Ollama model with /model."
+            if detail:
+                self.change_goal(replace(goal, status="paused", detail=str(detail)))
+            elif goal.turns >= goal.budget:
+                self.change_goal(replace(goal, status="budget-limited", detail="The goal turn budget was reached."))
+            else:
+                run = replace(goal, turns=goal.turns + 1, in_flight=True)
+                if self.change_goal(run):
+                    self.renderer.user(f"Goal · turn {run.turns}")
+                    self.start_turn(run.prompt(), goal=run)
+                return
+            self.show_goal(self.goal_state)
+
+    def finish_goal(self, run: goals.Goal, reply: str, *, used_tools: bool, succeeded: bool) -> None:
+        with self.queue_lock:
+            goal = self.goal_state
+            if not goal or goal.id != run.id or not goal.in_flight or self.goal_file.lock is None:
+                return
+            finished = goal.finish(reply, used_tools=used_tools, succeeded=succeeded)
+            if self.change_goal(finished) and finished.status != "active" and goal.status == "active":
+                self.show_goal(finished)
+
+    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None,
+                   *, goal: goals.Goal | None = None) -> None:
         self.agent.reset_cancel()
         self.busy, self.stopping, self.quit_requested = True, False, False
         self.turns_started += 1
@@ -1952,8 +2079,11 @@ class Interactive:
             try:
                 message: str | None = text
                 attached = images or []
+                goal_turn = goal
                 while message:
-                    if not self.send(message, attached):
+                    ok = self.send(message, attached, goal=goal_turn) if goal_turn else self.send(message, attached)
+                    goal_turn = None
+                    if not ok:
                         break
                     attached = []
                     with self.queue_lock:
@@ -1965,11 +2095,14 @@ class Interactive:
                         self.renderer.user(message)
             finally:
                 with self.queue_lock:
+                    if goal:
+                        self.finish_goal(goal, "", used_tools=False, succeeded=False)
                     self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
                     self.busy = False
                 self.refresh()
+                self.schedule_goal()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
         self.worker.start()
@@ -2036,9 +2169,11 @@ class Interactive:
             app.invalidate()
         tui.redraw_questions()                    # a picker open over the log draws it too, as it grows
 
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None,
+             *, goal: goals.Goal | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        bash_calls = self.agent.meta["bash_calls"]
         asked, at, sent = text, len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
@@ -2119,7 +2254,10 @@ class Interactive:
         if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
             self.renderer.notice(f"The context is {100 * self.agent.meta['last_context_tokens'] / window:.0f}% full. "
                                  "The model sees this too and can trim its transcript; /context lets you do it.", "warn")
-        return status in ("replied", "done")
+        succeeded = status in ("replied", "done")
+        if goal:
+            self.finish_goal(goal, summary, used_tools=self.agent.meta["bash_calls"] > bash_calls, succeeded=succeeded)
+        return succeeded
 
     # ---- commands --------------------------------------------------------------------------------------------------- #
     def set_session_config(self, key: str, value: Any) -> None:
@@ -2446,7 +2584,9 @@ class Interactive:
         arg = arg.strip()
         if cmd == "/quit":
             return "quit"
-        if cmd == "/undo":
+        if cmd == "/goal":
+            self.goal_command(arg)
+        elif cmd == "/undo":
             self.undo()
         elif cmd == "/help":
             self.help()

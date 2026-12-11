@@ -113,6 +113,9 @@ sharing.
 | `/update` | install the newest `freehand-local` from npm now; `/update off` / `on`: whether sessions install a newer one by themselves (`auto_update` in config) |
 | `/export` | save the session as a self-contained web page |
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
+| `/goal OBJECTIVE` | continue working toward an outcome in this terminal session |
+| `/goal`, `/goal pause`, `/goal resume`, `/goal clear` | show, pause, resume, or remove the current goal |
+| `/goal budget N` | set the total number of automatic turns available to the goal |
 | `/new` (or `/clear`), `/rename` | start a fresh session (in the same folder, as trusted as this one), name this one |
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
 | `/login` | continue with ChatGPT or paste an API key (typed unseen) |
@@ -127,6 +130,22 @@ A word after `/` that is no command is not sent to the model: Freehand says so a
 
 A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify": "system"` (macOS notification) or
 `"off"` in `~/.freehand/config.json`.
+
+### Goals
+
+Use `/goal` for work that should continue across turns. Give it the desired outcome, how to verify it, and the
+constraints it should preserve. For example, `/goal Make the checkout regression test pass. Run the whole checkout
+suite before finishing, and preserve the public API.`
+
+Freehand saves the goal with its terminal session and starts another goal turn when the prompt is idle. Drafts and
+queued messages take priority. The model chooses the work and reports the evidence behind completion or explains what
+is blocking it. A turn that uses no tools and reports neither completion nor a blocker pauses the goal. An unfinished
+turn after a restart also pauses it so you can review the existing changes before resuming.
+
+`/goal pause` lets the current turn finish and prevents the next automatic turn. Esc stops the current turn and
+pauses the goal. `/goal resume` continues a paused or blocked goal. The default budget is 32 automatic goal turns.
+Use `/goal budget N` to raise the total and then resume if the budget was reached. Reopening an active goal in the
+terminal continues it when idle. A fork starts without an active goal.
 
 ## What the model is given
 

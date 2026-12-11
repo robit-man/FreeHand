@@ -750,8 +750,10 @@ class InputArea:
 
     def __init__(self, host: Host, *, commands: dict[str, str], files: Any, history: History, style: Any,
                  needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
-                 log: "ScreenLog | None" = None, vim: bool = False) -> None:
+                 log: "ScreenLog | None" = None, vim: bool = False,
+                 on_idle: Callable[[], None] | None = None) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
+        self.on_idle = on_idle
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
@@ -809,7 +811,7 @@ class InputArea:
             self.end_find()
         if self.log is not None:
             self.log.offset = 0                # back to the newest output
-        return self.app.run()
+        return self.app.run(pre_run=self.on_idle)
 
     @property
     def vim(self) -> bool:
@@ -914,6 +916,8 @@ class InputArea:
         """Esc Esc or Ctrl-C on what is typed: cleared, not lost; ↑ brings it back, as it does a sent message."""
         self.buffer.history.append_string(self.buffer.text)
         self.buffer.reset()
+        if self.on_idle:
+            self.on_idle()
         self.flash("Cleared · ↑ brings it back", 2.0)
 
     def give_back(self, text: str) -> None:
@@ -940,6 +944,8 @@ class InputArea:
         self.menu_closed = False
         self.help = False
         self.menu, self.menu_at = self._suggest(self.buffer.document.text_before_cursor), 0
+        if self.on_idle and not self.buffer.text:
+            self.on_idle()
 
     def _suggest(self, before: str) -> list[tuple[str, str, str]]:
         if before.startswith("/") and " " not in before and "\n" not in before:
