@@ -44,7 +44,7 @@ from rich.text import Text
 from freehand import (__version__, brand, cli, connections, contextwindow, export, goals, hooks, inputs, meter,
                       selfupdate, session, style, tui, usercommands)
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
+from freehand.runtime.agent import GOAL_CREATED, Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
@@ -1066,7 +1066,7 @@ class Renderer:
             self.output_lines(body, "" if self.live or ok else status)
             self.last_output = (head, result)
         else:
-            self.result(name, args, False, result.splitlines()[:3])
+            self.result(name, args, name == "create_goal" and result == GOAL_CREATED, result.splitlines()[:3])
 
     def end_group(self) -> None:
         """The run of commands is over: it becomes its summary line (printed now where it could not be drawn live)."""
@@ -1245,6 +1245,9 @@ class Renderer:
                     else f"[exit {r.get('exit_code')}, {float(r.get('duration_s') or 0):.1f}s]")
             self.tool_start("bash", entry["args"])
             self.tool_end("bash", entry["args"], export.bash_output(entry).rstrip("\n") + "\n" + tail)
+        elif k == "create_goal":
+            result = entry.get("result") or {}
+            self.result(k, entry["args"], result.get("ok") is True, str(result.get("text", "")).splitlines()[:3])
         elif k in ("bash", "apply_patch", "view_image"):
             r = entry.get("result") or {}
             ok = (r.get("exit_code") == 0 and not r.get("killed")) if k == "bash" else r.get("ok", True) is not False
@@ -1343,6 +1346,7 @@ class Interactive:
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
         self.agent.prefill_listener = self.set_prefill_progress
+        self.agent.goal_creator = self.create_goal
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
@@ -1979,17 +1983,43 @@ class Interactive:
         self.refresh()
         return True
 
-    def goal_command(self, arg: str) -> None:
+    def edit_goal(self) -> goals.Goal | None:
+        if not self.goal_file.acquire():
+            raise ValueError("This goal is open in another terminal.")
+        return self.goal_file.load()
+
+    def create_goal(self, objective: str) -> str | None:
+        """Create the same session goal from the slash command or the model's tool."""
+        objective = objective.strip()
+        if not objective:
+            return "Provide the objective and how to verify it."
         with self.queue_lock:
+            if self.stopping or self.quit_requested:
+                return "This turn is stopping. Try again in a new turn."
             try:
-                current = self.goal_file.load()
+                current = self.edit_goal()
+            except (OSError, ValueError) as exc:
+                return f"Could not open the session goal. {exc}"
+            if current and current.status != "complete":
+                return "This session already has a goal. The user can replace it with /goal clear."
+            if not self.change_goal(goals.Goal.start(objective)):
+                return "The goal could not be saved."
+        return None
+
+    def goal_command(self, arg: str) -> None:
+        action, _, value = arg.partition(" ")
+        with self.queue_lock:
+            if action not in ("", "status", "clear", "pause", "resume", "budget"):
+                if error := self.create_goal(self.expand_pastes(arg)):
+                    self.say(error, "warn")
+                else:
+                    self.show_goal(self.goal_state)
+                return
+            try:
                 if arg in ("", "status"):
-                    self.show_goal(current)
+                    self.show_goal(self.goal_file.load())
                     return
-                if not self.goal_file.acquire():
-                    self.say("This goal is open in another terminal.", "warn")
-                    return
-                current = self.goal_file.load()
+                current = self.edit_goal()
             except (OSError, ValueError) as exc:
                 self.say(f"Could not open the session goal. {exc}", "err")
                 return
@@ -1997,28 +2027,21 @@ class Interactive:
                 if self.change_goal(None):
                     self.say("Goal cleared.", "dim")
                 return
-            action, _, value = arg.partition(" ")
-            if action in ("pause", "resume", "budget"):
-                if current is None:
-                    self.show_goal(None)
-                    return
-                if action == "pause" and not value and current.status == "active":
-                    current = replace(current, status="paused", detail="Paused by the user.")
-                elif action == "resume" and not value and current.status in ("paused", "blocked", "budget-limited"):
-                    if current.turns >= current.budget:
-                        self.say("Increase the turn budget with /goal budget N first.", "warn")
-                        return
-                    current = replace(current, status="active", detail="", in_flight=current.in_flight and self.busy)
-                elif action == "budget" and re.fullmatch(r"[1-9][0-9]{0,8}", value.strip()):
-                    current = replace(current, budget=int(value))
-                else:
-                    self.show_goal(current)
-                    return
-            elif current and current.status != "complete":
-                self.say("This session already has a goal. Use /goal clear to replace it.", "warn")
+            if current is None:
+                self.show_goal(None)
                 return
+            if action == "pause" and not value and current.status == "active":
+                current = replace(current, status="paused", detail="Paused by the user.")
+            elif action == "resume" and not value and current.status in ("paused", "blocked", "budget-limited"):
+                if current.turns >= current.budget:
+                    self.say("Increase the turn budget with /goal budget N first.", "warn")
+                    return
+                current = replace(current, status="active", detail="", in_flight=current.in_flight and self.busy)
+            elif action == "budget" and re.fullmatch(r"[1-9][0-9]{0,8}", value.strip()):
+                current = replace(current, budget=int(value))
             else:
-                current = goals.Goal.start(self.expand_pastes(arg))
+                self.show_goal(current)
+                return
             if self.change_goal(current):
                 self.show_goal(current)
 

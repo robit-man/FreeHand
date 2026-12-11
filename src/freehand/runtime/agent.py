@@ -70,7 +70,7 @@ StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamIn
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
 image_mime = _providers.image_mime
 
-VERSION = "0.1.10"
+VERSION = "0.1.11"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
@@ -319,6 +319,27 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
 
 
 TOOLS: list[dict[str, Any]] = tool_specs("root")
+CREATE_GOAL = {
+    "type": "function",
+    "name": "create_goal",
+    "description": (
+        "Set a persistent objective for this terminal session when the user asks you to start or set a goal. "
+        "If they ask you to plan first, prepare the plan before calling this tool. The goal can continue when "
+        "this session is idle. An unfinished goal can only be replaced by the user."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "objective": {
+                "type": "string",
+                "description": "The outcome, how to verify it, and the user's constraints. Include the requested plan.",
+            },
+        },
+        "required": ["objective"],
+        "additionalProperties": False,
+    },
+}
+GOAL_CREATED = "Goal set. Freehand will continue working toward it when this terminal session is idle."
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
@@ -363,7 +384,7 @@ def image_part(data: bytes) -> dict[str, Any] | None:
             "detail": "auto"}
 
 
-REQUIRED_ARGS = {"bash": ("command",)}
+REQUIRED_ARGS = {"bash": ("command",), "create_goal": ("objective",)}
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
@@ -752,6 +773,7 @@ class Agent:
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
+        self.goal_creator: Callable[[str], str | None] | None = None
         self.log_to_stderr = True
         self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
         try:
@@ -762,7 +784,10 @@ class Agent:
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        specs = tool_specs(self.user)
+        if self.goal_creator is not None:
+            specs.append(CREATE_GOAL)
+        return specs
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -1835,6 +1860,8 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif name == "create_goal" and self.goal_creator is not None:
+                            result = self.goal_creator(args["objective"]) or GOAL_CREATED
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
@@ -1842,6 +1869,8 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
+                if name == "create_goal":
+                    self.journal("tool_result", tool=name, ok=result == GOAL_CREATED, text=result)
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
                 self.observe("tool_end", name=name, args=args, result=result)
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit

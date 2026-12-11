@@ -137,6 +137,11 @@ Use `/goal` for work that should continue across turns. Give it the desired outc
 constraints it should preserve. For example, `/goal Make the checkout regression test pass. Run the whole checkout
 suite before finishing, and preserve the public API.`
 
+You can also ask in a regular message, “Plan how to fix the checkout regression, then set it as a goal and work on
+it.” The model uses `create_goal` to save the objective and verification criteria in this terminal session. The
+goal continues once the planning turn finishes. Use `/goal` to inspect it and `/goal clear` to remove it before
+setting a replacement for unfinished work.
+
 Freehand saves the goal with its terminal session and starts another goal turn when the prompt is idle. Drafts and
 queued messages take priority. The model chooses the work and reports the evidence behind completion or explains what
 is blocking it. A turn that uses no tools and reports neither completion nor a blocker pauses the goal. An unfinished
@@ -182,7 +187,7 @@ the `/` menu. It sends a message as you would type it; Freehand's own commands k
 
 ## MCP servers
 
-Freehand gives the model one tool, bash, and MCP does not change that: a server is reached with a command.
+The model reaches MCP servers through bash commands.
 
 ```bash
 freehand mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes   # a server started as a process
@@ -205,7 +210,7 @@ this client asks a server for; a server's own requests (sampling, roots, elicita
 
 ## Computer use
 
-Computer use is a command too, so the model still has one tool. Turn it on with `freehand --computer`, or with
+Computer use also runs through bash. Turn it on with `freehand --computer`, or with
 `/computer` in a running session (kept for new sessions; `/computer` again turns it off). The session is then told
 about `freehand computer`, which works the screen the way a person does:
 

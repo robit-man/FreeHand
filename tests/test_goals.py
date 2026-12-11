@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from freehand import goals, session
 from repl_driver import Driver, wait_until
@@ -153,5 +154,55 @@ def test_pause_lets_current_turn_finish_and_user_can_resume(tmp_path):
         assert len(model.requests) == 3
     finally:
         (tmp_path / "release").touch()
+        driver.quit()
+        model.close()
+
+
+def test_model_can_plan_and_set_a_goal_over_chat_completions(tmp_path):
+    objective = "Write result.txt containing ready, then read it back before reporting completion."
+    model = FakeChat([
+        {"content": "First write the file, then verify it.", "tool_calls": [("create_goal", {"objective": objective})]},
+        {"content": "I saved the plan as a goal."},
+        {"tool_calls": [("bash", {"command": "printf ready > result.txt && test \"$(cat result.txt)\" = ready"})]},
+        {"content": "GOAL COMPLETE: The contents check passed."},
+    ])
+    session.save_setting("provider", "openai-chat")
+    session.save_setting("api_base", model.url)
+    directory = session.create(tmp_path, interactive=True)
+    driver = Driver(directory, tmp_path)
+    try:
+        driver.send("Plan how to write and verify result.txt, then set a goal and work on it.\r")
+        wait_until(lambda: "Goal complete" in driver.out, what="model-started goal to finish")
+        driver.wait_idle()
+        state = goals.GoalFile(directory).load()
+        assert state.status == "complete" and state.objective == objective and state.turns == 1
+        assert (tmp_path / "result.txt").read_text() == "ready"
+        assert [tool["function"]["name"] for tool in model.requests[0]["tools"]] == ["bash", "create_goal"]
+        assert "Goal set." in str(model.requests[1]["messages"])
+        assert objective in str(model.requests[2]["messages"][-1])
+        assert len(model.requests) == 4
+    finally:
+        driver.quit()
+        model.close()
+
+
+def test_model_cannot_replace_an_unfinished_goal(tmp_path):
+    model = FakeResponses([
+        [call("create_goal", 1, objective="  "), call("create_goal", 2, objective="Replace the existing goal")],
+        [say("The existing goal is still set.")],
+    ])
+    session.save_setting("api_base", model.url)
+    directory = session.create(tmp_path, interactive=True)
+    original = stored_goal(directory, "Verify the original result", status="paused")
+    driver = Driver(directory, tmp_path)
+    try:
+        driver.turn("Can you set another goal?")
+        assert len(model.requests) == 2
+        assert [tool["name"] for tool in model.requests[0]["tools"]] == ["bash", "create_goal"]
+        results = [item["output"] for item in model.requests[1]["input"] if item.get("type") == "function_call_output"]
+        assert results == ["Provide the objective and how to verify it.",
+                           "This session already has a goal. The user can replace it with /goal clear."]
+        assert goals.GoalFile(directory).load() == original
+    finally:
         driver.quit()
         model.close()
