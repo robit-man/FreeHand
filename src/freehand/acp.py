@@ -344,7 +344,7 @@ class Server:
                 ctl.closed = True
                 raise RpcError(-32000, "Session is running in another Freehand process.")
             known = acp_mcp.servers(session.load_settings(), directory)
-            names = [name for name, spec in known.items() if not spec.get("_acp_removed")]
+            names = mcp.advertised_names(known)
             ctl.mcp_names = names
             if load and not ctl.fresh:
                 ctl.mcp_refresh = ("<context>\nMCP connections have been refreshed for this session. "

@@ -1163,10 +1163,9 @@ class Handler(BaseHTTPRequestHandler):
             hub.sign_out(str(data.get("service")))
             return hub.settings(hub.location(data))
         if parts == ["api", "mcp"]:
-            name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
-            raw = raw if isinstance(raw, dict) else {}
+            name = str(data.get("name") or "")
             if data.get("remove"):
-                session.save_setting("mcp_servers", {k: v for k, v in raw.items() if k != name})
+                session.save_mcp_server(name, None)
                 return hub.settings(hub.location(data))
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
                 raise ApiError(400, "A server's name is letters, digits, `_`, `.` and `-`.")
@@ -1181,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
                 spec = {"command": data["argv"][0], "args": data["argv"][1:], **({"env": pairs} if pairs else {})}
             else:
                 raise ApiError(400, "Give the command that starts the server, or its http(s) address.")
-            session.save_setting("mcp_servers", {**raw, name: spec})
+            session.save_mcp_server(name, spec)
             return hub.settings(hub.location(data))
         if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
             c, action = hub.controller(parts[2]), parts[3]

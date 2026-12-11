@@ -307,3 +307,76 @@ def test_sock_call_wraps_socket_and_decode_errors_as_mcp_error():
                         mcp._sock_call(bad_sock, {"op": "ping"}, timeout=1.0)
                 finally:
                     t.join(2)
+
+
+def test_linked_skill_is_discoverable_without_changing_the_context(tmp_path, capsys):
+    from freehand import usercommands
+
+    baseline = session.context_block(tmp_path)
+    skill = tmp_path / "echo-skill"
+    skill.mkdir()
+    file = skill / "SKILL.md"
+    file.write_text("---\nname: echo-skill\ndescription: Work with echo.\n---\nPRIVATE_INSTRUCTIONS\n")
+    server = tmp_path / "echo.py"
+    server.write_text(STDIO_SERVER)
+    assert cli.main(["mcp", "add", "echo", "--skill", str(skill), "--", sys.executable, str(server)]) == 0
+    assert cli.main(["mcp", "add", "background", "--quiet", "--url", "http://localhost:1/mcp"]) == 0
+    assert cli.main(["mcp", "add", "bad", "--skill", str(tmp_path / "missing"), "--url", "http://localhost:1"]) == 2
+    capsys.readouterr()
+
+    assert session.context_block(tmp_path) == baseline
+    assert cli.main(["skills"]) == 0
+    listed = capsys.readouterr().out
+    assert "echo-skill" in listed and str(file) in listed and "PRIVATE_INSTRUCTIONS" not in listed
+    assert usercommands.expand(tmp_path, "/echo-skill hello").endswith(f"read {file} first and follow it.\n\nhello")
+    assert cli.main(["mcp", "list"]) == 0
+    assert "(skill: echo-skill)" in capsys.readouterr().out
+    assert cli.main(["mcp", "tools", "echo"]) == 0
+    assert "echo  Say it back." in capsys.readouterr().out
+    assert cli.main(["mcp", "remove", "echo"]) == 0
+    assert usercommands.expand(tmp_path, "/echo-skill hello") is None and file.is_file()
+
+
+def test_local_browser_setup_is_opt_in_and_scoped(tmp_path, monkeypatch, capsys):
+    from subprocess import CompletedProcess
+
+    cli_path = tmp_path / "cli.js"
+    cli_path.touch()
+    monkeypatch.setattr(cli.shutil, "which", lambda path: sys.executable if path == "node" else None)
+    monkeypatch.setenv("PLAYWRIGHT_MCP_CDP_ENDPOINT", "https://example.invalid")
+    monkeypatch.setenv("PLAYWRIGHT_MCP_PORT", "1234")
+
+    real_run = cli.subprocess.run
+
+    def check(argv, **kwargs):
+        if argv[1:] != [str(cli_path), "mcp", "--help"]:
+            return real_run(argv, **kwargs)
+        env = kwargs["env"]
+        assert all(not key.startswith("PLAYWRIGHT_MCP_") for key in env)
+        return CompletedProcess(argv, 0, "--isolated")
+
+    monkeypatch.setattr(cli.subprocess, "run", check)
+    before = session.context_block(tmp_path)
+    assert cli.main(["mcp", "browser", "--playwright", str(cli_path), "--executable", str(tmp_path / "none")]) == 2
+    assert session.skills(tmp_path) == []
+    assert cli.main(["mcp", "browser", "--playwright", str(cli_path), "--executable", sys.executable]) == 0
+    spec = mcp.servers(session.read_settings())[mcp.LOCAL_BROWSER]
+    assert "--isolated" in spec["args"] and "--headless" in spec["args"]
+    assert not {"--port", "--cdp-endpoint", "--no-sandbox"}.intersection(spec["args"])
+    assert spec["persistent"] and spec["session_scoped"]
+    assert session.context_block(tmp_path) == before
+    assert mcp.advertised_names({"local-browser": spec, "legacy": {"command": "legacy"}}) == ["legacy"]
+    assert [(skill["name"], skill["model_invocation"]) for skill in session.skills(tmp_path)] == [
+        ("local-browser", False)]
+    assert "Registered local-browser (headless)" in capsys.readouterr().out
+    monkeypatch.setenv("FREEHAND_SESSION", "/session/a")
+    a = mcp._socket_path(mcp.LOCAL_BROWSER, spec)
+    assert a == mcp._socket_path(mcp.LOCAL_BROWSER, spec)
+    monkeypatch.setenv("FREEHAND_SESSION", "/session/b")
+    assert a != mcp._socket_path(mcp.LOCAL_BROWSER, spec)
+    assert cli.main(["mcp", "browser", "--firefox", "--no-sandbox", "--playwright", str(cli_path)]) == 2
+    assert cli.main(["mcp", "browser", "--headed", "--no-sandbox", "--playwright", str(cli_path)]) == 0
+    spec = mcp.servers(session.read_settings())[mcp.LOCAL_BROWSER]
+    assert "--headless" not in spec["args"] and "--no-sandbox" in spec["args"]
+    assert spec["env"] == {"PLAYWRIGHT_MCP_HEADLESS": "false"}
+    assert session.context_block(tmp_path) == before

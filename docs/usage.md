@@ -201,12 +201,40 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
-A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
-commands, nothing more. The model lists a server's tools when it wants them, so no tool description is in the
-context before that, and a session without servers starts as it always did.
+By default, a new session sees the names of registered servers. Add `--quiet` to leave the server out of
+startup context. Link a skill with `--skill PATH`, where PATH is a skill directory or its `SKILL.md`.
 
-A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
-this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
+```bash
+freehand mcp add notes --skill ~/skills/notes -- /path/to/notes-mcp
+```
+
+A linked server and skill stay out of startup context. Find them using `freehand mcp list`, `freehand skills`,
+or `/skills`. Use `/NAME` to invoke the skill. Tool schemas are fetched only when requested.
+Freehand links the existing skill in place, including when it has supporting files. Removing the server drops
+the link. The file and its directory stay on disk.
+
+Stdio servers start per call unless registered with `--persistent`. A persistent server closes after five idle
+minutes. Tools are all this client asks a server for. Server requests for sampling, roots, and elicitation
+are declined. A repository cannot add servers.
+
+### Local browser
+
+Register the bundled `local-browser` skill and an installed Playwright Node CLI that offers `playwright mcp`.
+Point to a local browser executable if Playwright cannot find one. Use `--firefox` for a Playwright Firefox build.
+
+```bash
+freehand mcp browser --playwright /path/to/playwright/cli.js --executable /path/to/chrome
+freehand mcp browser --playwright /path/to/playwright/cli.js --executable /path/to/chrome --headed
+freehand mcp tools local-browser
+```
+
+Use `/local-browser` or look it up with `freehand skills`. The first command runs a headless browser. The second
+opens a window on the local graphical display when called. Both use an isolated browser profile per Freehand
+conversation. A person can also interact with the headed window. For hosts that cannot launch the Chromium
+sandbox, explicitly add `--no-sandbox` to the registration. This disables Chromium's process sandbox.
+
+Browser control uses local stdio and starts on demand. Setup uses the Node, Playwright and browser you already
+have. The browser connects directly to the sites you open.
 
 ## Computer use
 

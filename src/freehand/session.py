@@ -316,6 +316,22 @@ def save_setting(key: str, value: Any) -> None:
         write_settings(data)
 
 
+def save_mcp_server(name: str, spec: dict[str, Any] | None) -> bool:
+    with _settings_lock():
+        settings = read_settings()
+        servers = settings.get("mcp_servers")
+        servers = servers if isinstance(servers, dict) else {}
+        if spec is None:
+            if name not in servers:
+                return False
+            del servers[name]
+        else:
+            servers[name] = spec
+        settings["mcp_servers"] = servers
+        write_settings(settings)
+    return True
+
+
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
     """A model selected in an older connection must not overwrite a different new-session default."""
     with _settings_lock():
@@ -1047,19 +1063,29 @@ def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
     return dirs
 
 
-def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
-    """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
-    description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
-    found: dict[str, dict[str, str]] = {}
+def read_skill(path: Path, *, discover_only: bool = False) -> dict[str, Any] | None:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            meta = front_matter(handle.read(8000))
+    except OSError:
+        return None
+    return {"name": meta.get("name") or path.parent.name,
+            "description": " ".join((meta.get("description") or "").split())[:500], "path": str(path),
+            "model_invocation": not discover_only and _model_invocation(meta.get("disable-model-invocation"))}
+
+
+def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
+    """On-demand MCP skills, then the usual user and trusted project skill directories."""
+    from freehand import mcp
+    found: dict[str, dict[str, Any]] = {}
+    for spec in mcp.servers(load_settings()).values():
+        path = mcp.skill_path(spec)
+        if path and (skill := read_skill(path, discover_only=True)):
+            found[skill["name"]] = skill
     for root in skill_dirs(cwd, project):
-        for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
-            try:
-                meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
-            except OSError:
-                continue
-            name = meta.get("name") or f.parent.name
-            found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
-                           "path": str(f), "model_invocation": _model_invocation(meta.get("disable-model-invocation"))}
+        for path in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
+            if skill := read_skill(path):
+                found[skill["name"]] = skill
     return list(found.values())
 
 
@@ -1089,7 +1115,7 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
     from freehand import mcp
-    names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
+    names = mcp.advertised_names(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
     if computer_on():

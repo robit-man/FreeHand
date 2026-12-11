@@ -13,7 +13,7 @@ import pytest
 from freehand import cli, mcp, session
 
 CRASHABLE_SERVER = r'''
-import json, os, sys
+import json, os, sys, time
 
 count = 0
 for line in sys.stdin:
@@ -30,7 +30,11 @@ for line in sys.stdin:
         name = m["params"]["name"]
         if name == "crash":
             os._exit(1)
-        if name == "ping_pid":
+        if name in ("ping_pid", "slow"):
+            if name == "slow":
+                with open(m["params"]["arguments"]["started"], "w"):
+                    pass
+                time.sleep(3)
             count += 1
             res = {"content": [{"type": "text", "text": f"pid={os.getpid()} n={count}"}]}
         else:
@@ -171,3 +175,27 @@ def test_unlink_socket_keeps_a_replacement_file_at_the_same_path(tmp_path):
     mcp._unlink_socket(path, mcp._socket_id(path))
     assert not path.exists()
 
+
+
+def test_persistent_server_preserves_state_during_a_slow_call(crashable_server, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    spec, _ = crashable_server
+    started = tmp_path / "started"
+
+    def call(tool, args):
+        with mcp.open_client("crashy", spec, timeout=8) as client:
+            return _parse_pid_count(mcp.result_text(client.call(tool, args)))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        slow = pool.submit(call, "slow", {"started": str(started)})
+        deadline = time.monotonic() + 5
+        while not started.is_file() and not slow.done() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if slow.done():
+            slow.result()
+        assert started.is_file()
+        next_call = pool.submit(call, "ping_pid", {})
+        pid, count = slow.result()
+        assert count == 1
+        assert next_call.result() == (pid, 2)

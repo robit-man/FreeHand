@@ -1,8 +1,8 @@
 """MCP servers, reached from the command line: `freehand mcp tools <server>`, `freehand mcp call <server> <tool>`.
 
 Freehand gives the model one tool, bash, and that does not change here. A session whose person has set up MCP
-servers is told their names and these two commands in its first message; the model lists a server's tools when it
-wants them and calls one like any other command. No tool schema is in the context until the model asks for it.
+servers may be told their names and these two commands in its first message. Skill-linked and quiet servers
+are listed on demand. No tool schema is in the context until the model asks for it.
 
 Servers are named under "mcp_servers" in ~/.freehand/config.json:
 
@@ -42,6 +42,7 @@ from freehand.runtime import auth
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
 DAEMON_IDLE_S = 300.0
+LOCAL_BROWSER = "local-browser"
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
 
 
@@ -60,6 +61,25 @@ def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if isinstance(found, dict) else {}
 
 
+def skill_path(spec: dict[str, Any]) -> Path | None:
+    skill = spec.get("skill")
+    if skill == LOCAL_BROWSER:
+        return Path(__file__).with_name("skills") / LOCAL_BROWSER / "SKILL.md"
+    if isinstance(skill, str) and Path(skill).is_absolute():
+        return Path(skill)
+    return None
+
+
+def advertised_names(known: dict[str, dict[str, Any]]) -> list[str]:
+    return [name for name, spec in known.items() if not (
+        spec.get("quiet") or spec.get("skill") or spec.get("_acp_removed"))]
+
+
+def local_browser_env() -> dict[str, str]:
+    # Playwright MCP accepts endpoint, port and config overrides from its environment.
+    return {key: value for key, value in os.environ.items() if not key.startswith("PLAYWRIGHT_MCP_")}
+
+
 def describe(spec: dict[str, Any]) -> str:
     if spec.get("url"):
         return str(spec["url"])
@@ -72,7 +92,8 @@ class Stdio:
 
     def __init__(self, spec: dict[str, Any]) -> None:
         value = str if spec.get("_literal") else expand
-        env = {**os.environ, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
+        base_env = local_browser_env() if spec.get("skill") == LOCAL_BROWSER else os.environ
+        env = {**base_env, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
         argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -278,11 +299,15 @@ class Client:
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     """Stable Unix socket path for a persistent stdio server (changes when its command, args or env change)."""
-    sig = hashlib.sha256(json.dumps({
+    options = {
         "command": spec.get("command"), "args": spec.get("args") or [],
         "cwd": spec.get("cwd"), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
-    }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    }
     root = auth.home() / "mcp"
+    if spec.get("session_scoped"):
+        options["scope"] = [str(root), os.environ.get("FREEHAND_SESSION"), os.environ.get("DISPLAY"),
+                            os.environ.get("WAYLAND_DISPLAY")]
+    sig = hashlib.sha256(json.dumps(options, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.
     short = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:20]
@@ -341,22 +366,44 @@ def _unlink_socket(path: Path, ident: tuple[int, int] | None) -> None:
         path.unlink(missing_ok=True)
 
 
+def _listening(path: Path) -> bool:
+    # A busy browser can take minutes to respond. The connection alone proves the daemon owns the socket.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.2)
+        try:
+            probe.connect(str(path))
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+        except (BlockingIOError, TimeoutError):
+            pass
+        except OSError as exc:
+            raise McpError(f"cannot reach the persistent MCP proxy ({exc.strerror or exc})") from None
+    return True
+
+
 def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S) -> int:
     """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
     if not hasattr(socket, "AF_UNIX"):
         return 1
+    import fcntl
+
     sock_path = _socket_path(name, spec)
-    sock_path.unlink(missing_ok=True)
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock_id: tuple[int, int] | None = None
-    old_umask = os.umask(0o177)
-    try:
-        srv.bind(str(sock_path))
-        sock_id = _socket_id(sock_path)
-        os.chmod(sock_path, 0o600)
-    finally:
-        os.umask(old_umask)
-    srv.listen(16)
+    lock_path = sock_path.with_suffix(".lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r") as startup:
+        fcntl.flock(startup, fcntl.LOCK_EX)
+        if _listening(sock_path):
+            return 0
+        sock_path.unlink(missing_ok=True)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old_umask = os.umask(0o177)
+        try:
+            srv.bind(str(sock_path))
+            sock_id = _socket_id(sock_path)
+            os.chmod(sock_path, 0o600)
+        finally:
+            os.umask(old_umask)
+        srv.listen(16)
     srv.settimeout(1.0)
     lock = threading.Lock()
     last_active = time.time()
@@ -384,8 +431,10 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                         if not chunk:
                             break
                         buf += chunk
+                    if not buf:
+                        continue
                     try:
-                        req = json.loads(buf.decode("utf-8", "replace") or "{}")
+                        req = json.loads(buf.decode("utf-8", "replace"))
                         op = req.get("op")
                         req_timeout = req.get("timeout")
                         with lock:
@@ -435,13 +484,8 @@ class PersistentClient:
         self.sock = _socket_path(name, spec)
 
     def _ensure(self) -> None:
-        if self.sock.exists():
-            sock_id = _socket_id(self.sock)
-            try:
-                _sock_call(self.sock, {"op": "ping"}, timeout=2.0)
-                return
-            except (OSError, McpError, ValueError):
-                _unlink_socket(self.sock, sock_id)
+        if _listening(self.sock):
+            return
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
         prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
         subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
@@ -449,12 +493,8 @@ class PersistentClient:
                          start_new_session=True)
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
-            if self.sock.exists():
-                try:
-                    _sock_call(self.sock, {"op": "ping"}, timeout=2.0)
-                    return
-                except (OSError, McpError, ValueError):
-                    pass
+            if _listening(self.sock):
+                return
             time.sleep(0.05)
         raise McpError("the persistent server did not start in time")
 

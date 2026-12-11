@@ -865,15 +865,62 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return 0
 
 
+def register_local_browser(args: argparse.Namespace) -> int:
+    from freehand import mcp, session
+
+    if args.firefox and args.no_sandbox:
+        print("--no-sandbox applies to Chromium. Use Firefox without it.", file=sys.stderr)
+        return 2
+    playwright = args.playwright or shutil.which("playwright")
+    node = shutil.which("node")
+    if not node or not playwright or not Path(playwright).expanduser().is_file():
+        print("Install Node.js and Playwright locally, then pass --playwright /path/to/playwright/cli.js.",
+              file=sys.stderr)
+        return 2
+    cli = str(Path(playwright).expanduser().resolve())
+    node = str(Path(node).resolve())
+    try:
+        check = subprocess.run([node, cli, "mcp", "--help"], env=mcp.local_browser_env(), capture_output=True,
+                               text=True, timeout=10)
+        if check.returncode or "--isolated" not in check.stdout:
+            raise ValueError("This Playwright CLI does not provide the MCP server.")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"Playwright MCP check failed: {exc}", file=sys.stderr)
+        return 2
+
+    argv = [cli, "mcp", "--isolated", "--codegen", "none", "--caps", "vision"]
+    if args.firefox:
+        argv += ["--browser", "firefox"]
+    if not args.headed:
+        argv.append("--headless")
+    if args.no_sandbox:
+        argv.append("--no-sandbox")
+    if args.executable:
+        executable = Path(args.executable).expanduser().absolute()
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            print(f"Browser executable cannot be run: {executable}", file=sys.stderr)
+            return 2
+        argv += ["--executable-path", str(executable)]
+    name = mcp.LOCAL_BROWSER
+    session.save_mcp_server(name, {"command": node, "args": argv, "persistent": True, "session_scoped": True,
+                                   "skill": name, **({"env": {"PLAYWRIGHT_MCP_HEADLESS": "false"}}
+                                                     if args.headed else {})})
+    mode = "headed" if args.headed else "headless"
+    print(f"Registered {name} ({mode}). Use /{name} or find it in freehand skills.\n"
+          f"Run `freehand mcp tools {name}` to check the server.")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
 
     from freehand import mcp, session
     settings = session.read_settings()
-    raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
+    if action == "browser":
+        return register_local_browser(args)
     if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
         from freehand import acp_mcp
         try:
@@ -885,6 +932,11 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         for name, spec in known.items():
             tag = " (persistent)" if spec.get("persistent") else ""
             label = "ACP session server" if "_acp_socket" in spec else mcp.describe(spec)
+            skill = session.read_skill(path, discover_only=True) if (path := mcp.skill_path(spec)) else None
+            if skill:
+                tag += f" (skill: {skill['name']})"
+            elif spec.get("quiet"):
+                tag += " (on demand)"
             print(f"{name}  {label}{tag}")
         if not known:
             print("No MCP servers. Add one with `freehand mcp add NAME -- COMMAND [ARGS...]` or "
@@ -907,15 +959,27 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         spec = ({"url": args.url, **({"headers": pairs["headers"]} if pairs["headers"] else {})} if args.url else
                 {"command": args.argv[0], "args": args.argv[1:], **({"env": pairs["env"]} if pairs["env"] else {}),
                  **({"persistent": True} if getattr(args, "persistent", False) else {})})
-        session.save_setting("mcp_servers", {**raw, args.server: spec})
-        print(f"Added {args.server}: {mcp.describe(spec)}\nNew sessions are told about it; "
+        if args.skill:
+            path = Path(args.skill).expanduser().resolve()
+            if path.is_dir():
+                path /= "SKILL.md"
+            skill = session.read_skill(path)
+            if path.name != "SKILL.md" or not skill or not skill["description"]:
+                print("Give a skill directory or SKILL.md with a description in its frontmatter.", file=sys.stderr)
+                return 2
+            spec["skill"] = str(path)
+        if args.quiet:
+            spec["quiet"] = True
+        session.save_mcp_server(args.server, spec)
+        discovery = ("Available on demand." if spec.get("skill") or spec.get("quiet")
+                     else "New sessions are told about it.")
+        print(f"Added {args.server}: {mcp.describe(spec)}\n{discovery} "
               f"`freehand mcp tools {args.server}` checks that it answers.")
         return 0
     if action == "remove":
-        if args.server not in raw:
+        if not session.save_mcp_server(args.server, None):
             print(f"No MCP server is called {args.server!r}.", file=sys.stderr)
             return 1
-        session.save_setting("mcp_servers", {k: v for k, v in raw.items() if k != args.server})
         print(f"Removed {args.server}.")
         return 0
     spec = known.get(args.server)
@@ -1335,9 +1399,17 @@ def main(argv: list[str] | None = None) -> int:
                    help="a header for --url; ${VAR} is taken from the environment at each call")
     a.add_argument("--env", action="append", default=[], metavar="NAME=VALUE",
                    help="a variable for the server's process; ${VAR} is taken from the environment at each call")
+    a.add_argument("--skill", metavar="PATH", help="link a skill directory or SKILL.md for on-demand discovery")
+    a.add_argument("--quiet", action="store_true", help="leave this server's name out of new sessions")
     a.add_argument("--persistent", action="store_true",
                    help="keep a stdio server running in the background across calls (idle timeout 5 min)")
     a.add_argument("argv", nargs="*", metavar="COMMAND", help="after `--`: the command that starts the server")
+    b = m.add_parser("browser", help="register an on-device Playwright browser and its skill")
+    b.add_argument("--playwright", metavar="PATH", help="Playwright's Node CLI (default: playwright on PATH)")
+    b.add_argument("--executable", metavar="PATH", help="an installed browser executable")
+    b.add_argument("--firefox", action="store_true", help="use Playwright Firefox (default: Chrome)")
+    b.add_argument("--headed", action="store_true", help="show the local browser window (default: headless)")
+    b.add_argument("--no-sandbox", action="store_true", help="launch Chromium with its sandbox disabled")
     m.add_parser("remove", help="remove a server").add_argument("server", metavar="NAME")
     d_mcp = m.add_parser("_daemon", help=argparse.SUPPRESS)
     d_mcp.add_argument("server", metavar="NAME")
