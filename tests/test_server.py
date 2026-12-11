@@ -1361,3 +1361,20 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_mcp_registration_prompt_is_local_to_the_web_harness(client, isolated_home):
+    text = '/mcp add {"name":"docs","url":"https://example.test/mcp","key":"test-credential"}'
+    assert client.request("/api/mcp/register", {"prompt": text}) == (200, {"result": "registered", "name": "docs"})
+    assert client.request("/api/mcp/register", {"prompt": "/mcp add nope"})[0] == 400
+    session.set_trust(client.hub.cwd, True)
+    session.save_setting("api_base", client.base)
+    status, data = client.request("/api/sessions", {})
+    assert status == 200
+    sid = data["id"]
+    assert client.request(f"/api/sessions/{sid}/message", {"text": text}) == (
+        200, {"result": "registered", "name": "docs"})
+    status, data = client.request(f"/api/sessions/{sid}")
+    assert status == 200
+    assert data["history"] == []
+    assert "test-credential" not in (isolated_home / "config.json").read_text()

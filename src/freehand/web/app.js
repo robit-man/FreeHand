@@ -3433,6 +3433,7 @@ for (const images of Object.values(draftImages)) {
   for (const image of images) image.url = `data:image/${/\.png$/i.test(image.name) ? "png" : "jpeg"};base64,${image.data}`;
 }
 const draftKey = () => view.session || `new:${view.cwd || ""}`;
+const mcpRegistration = (text) => /^\/mcp[ \t]+add(?:\s|$)/.test(text.trim());
 let draftTimer = 0;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 function saveDrafts() {
@@ -3464,8 +3465,9 @@ addEventListener("pagehide", saveDrafts);
 function keepDraft() {
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = hasDraft(key);
-  if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
-  if (input.value) drafts[key] = input.value; else delete drafts[key];
+  const saved = mcpRegistration(input.value) ? "" : input.value;
+  if ((drafts[key] || "") !== saved) draftsTouched.add(key);
+  if (saved) drafts[key] = saved; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
   if (view.files.length || pendingAttachments().some((r) => !r.image)) draftFiles[key] = view.files;
@@ -4104,6 +4106,20 @@ async function send(mode = "steer") {
   }
   const text = input.value.trim();
   if (!text && !view.images.length && !view.files.length) return;
+  if (mcpRegistration(text)) {
+    view.sending = true;
+    try {
+      const { name } = await api("/api/mcp/register", { prompt: text });
+      setInput("");
+      grow();
+      toast(`Registered ${name}`);
+    } catch (err) {
+      notice(err.message);
+    } finally {
+      view.sending = false;
+    }
+    return;
+  }
   if (text) rememberSent(text);
   backlog.at = -1;
   notice("");

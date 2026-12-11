@@ -14,3 +14,8 @@ freehand
 
 Choose an installed model on the first run. Freehand remembers it for new sessions. Use `/model` to switch or
 `freehand models` to list models from the terminal.
+
+The package includes the on-demand `local-browser` skill. Configure it with `freehand mcp browser` to use
+installed Playwright for browser control and site search. Add a keyed MCP endpoint from the Freehand prompt box
+with `/mcp add {"name":"docs","url":"https://docs.example/mcp","key":"your-key"}`.
+[Browser and MCP setup](https://github.com/robit-man/FreeHand/blob/main/docs/usage.md#mcp-servers)

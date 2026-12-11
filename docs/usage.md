@@ -217,6 +217,22 @@ Stdio servers start per call unless registered with `--persistent`. A persistent
 minutes. Tools are all this client asks a server for. Server requests for sampling, roots, and elicitation
 are declined. A repository cannot add servers.
 
+### Add an authenticated MCP endpoint from the prompt box
+
+Paste an MCP connection as one prompt in the terminal, web, or desktop.
+
+```text
+/mcp add {"name":"docs","url":"https://docs.example/mcp","key":"your-key"}
+```
+
+Freehand handles that prompt locally before a model turn. It keeps the key in its private credential file
+and leaves the server out of startup context. Add `"header":"X-API-Key"` when the endpoint expects a raw key
+in a custom header. The default is a Bearer token. An optional `"skill":"/path/to/skill"` links a skill.
+Run `/mcp docs` in the terminal or `freehand mcp tools docs` to list the server's tools.
+
+The shell tool can also submit the same JSON via `freehand mcp register` on stdin. Use the `/mcp add` form
+when supplying a secret directly to Freehand so the model and conversation history never receive it.
+
 ### Local browser
 
 Register the bundled `local-browser` skill and an installed Playwright Node CLI that offers `playwright mcp`.
@@ -235,6 +251,11 @@ sandbox, explicitly add `--no-sandbox` to the registration. This disables Chromi
 
 Browser control uses local stdio and starts on demand. Setup uses the Node, Playwright and browser you already
 have. The browser connects directly to the sites you open.
+
+Run `freehand mcp search-site https://docs.example/ "configuration options"` to search rendered pages from
+one site. It follows same-origin links from the starting page, up to eight pages by default, and returns
+matching URLs and excerpts. The query is matched locally. For a site's own search box, use the browser's
+snapshot, click, and typing actions.
 
 ## Computer use
 

@@ -17,3 +17,7 @@ Use tab actions and key presses for navigation between pages and controls.
 
 Tabs and cookies stay in the conversation's isolated browser. Five idle minutes end the session. Use
 `browser_close` when done. Ask for headed mode if a person needs to watch or interact with the window.
+
+For a site's own search box, open the site and interact with the search form. To look for words across a site
+without sending the query to it, use `freehand mcp search-site URL "query"`. It reads a bounded set of rendered
+pages in a temporary tab and returns matching URLs with snippets.

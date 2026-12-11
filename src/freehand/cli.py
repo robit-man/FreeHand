@@ -580,12 +580,19 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     task is the next message of an earlier session; `-` reads the task from standard input."""
     from rich.console import Console
 
-    from freehand import session, ui, usercommands
+    from freehand import mcp, session, ui, usercommands
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
         print("No task: give it after -p, or use `-p -` and write it to standard input.", file=sys.stderr)
         return 2
+    if (payload := mcp.registration_prompt(task)) is not None:
+        status, message = register_mcp(payload)
+        if as_json:
+            print(json.dumps({"type": "result", "status": "error" if status else "done", "summary": message}))
+        else:
+            print(message, file=sys.stderr if status else sys.stdout)
+        return status
     d: Path | None = None
     if resume:
         d = session.find(resume)
@@ -911,6 +918,44 @@ def register_local_browser(args: argparse.Namespace) -> int:
     return 0
 
 
+def register_mcp(payload: str) -> tuple[int, str]:
+    from freehand import mcp
+
+    try:
+        name = mcp.register(payload)
+    except (ValueError, OSError, mcp.McpError) as exc:
+        return 2, str(exc)
+    return 0, f"Registered {name}. Use `freehand mcp tools {name}` to list its tools."
+
+
+def search_browser_site(args: argparse.Namespace, spec: dict[str, Any] | None) -> int:
+    from freehand import mcp
+
+    if not spec or not spec.get("command") or spec.get("skill") != mcp.LOCAL_BROWSER:
+        print("Set up the local browser first with `freehand mcp browser`.", file=sys.stderr)
+        return 2
+    query = args.query.strip()
+    if not query or len(query) > 300 or not 1 <= args.max_pages <= 20:
+        print("Use a query of 1–300 characters and a page limit from 1 to 20.", file=sys.stderr)
+        return 2
+    try:
+        url = mcp.http_url(args.url)._replace(fragment="").geturl()
+        data = json.dumps({"url": url, "query": query, "maxPages": args.max_pages})
+        script = mcp.skill_path(spec).with_name("search-site.js").read_text(encoding="utf-8")
+        code = script.replace("FREEHAND_SITE_SEARCH_INPUT", data, 1).strip().removesuffix(";")
+        with mcp.open_client(mcp.LOCAL_BROWSER, spec) as client:
+            offered = {tool["name"] for tool in client.tools()}
+            name = next((t for t in ("browser_run_code_unsafe", "browser_run_code") if t in offered), None)
+            if name is None:
+                raise mcp.McpError("This Playwright MCP version lacks the browser code action needed for site search.")
+            result = client.call(name, {"code": code})
+        print(mcp.result_text(result))
+        return int(bool(result.get("isError")))
+    except (OSError, mcp.McpError) as exc:
+        print(f"Site search failed: {exc}", file=sys.stderr)
+        return 1
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
@@ -921,13 +966,19 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     action = args.action or "list"
     if action == "browser":
         return register_local_browser(args)
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    if action == "register":
+        status, message = register_mcp(sys.stdin.read())
+        print(message, file=sys.stderr if status else sys.stdout)
+        return status
+    if action in ("list", "tools", "call", "search-site") and os.environ.get("FREEHAND_SESSION"):
         from freehand import acp_mcp
         try:
             known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
         except mcp.McpError as exc:
             print(exc, file=sys.stderr)
             return 1
+    if action == "search-site":
+        return search_browser_site(args, known.get(mcp.LOCAL_BROWSER))
     if action == "list":
         for name, spec in known.items():
             tag = " (persistent)" if spec.get("persistent") else ""
@@ -960,14 +1011,11 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                 {"command": args.argv[0], "args": args.argv[1:], **({"env": pairs["env"]} if pairs["env"] else {}),
                  **({"persistent": True} if getattr(args, "persistent", False) else {})})
         if args.skill:
-            path = Path(args.skill).expanduser().resolve()
-            if path.is_dir():
-                path /= "SKILL.md"
-            skill = session.read_skill(path)
-            if path.name != "SKILL.md" or not skill or not skill["description"]:
-                print("Give a skill directory or SKILL.md with a description in its frontmatter.", file=sys.stderr)
+            try:
+                spec["skill"] = mcp.linked_skill(args.skill)
+            except mcp.McpError as exc:
+                print(exc, file=sys.stderr)
                 return 2
-            spec["skill"] = str(path)
         if args.quiet:
             spec["quiet"] = True
         session.save_mcp_server(args.server, spec)
@@ -1392,6 +1440,9 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")
     m.add_parser("list", help="the servers in config.json")
+    m.add_parser("register", help="register an HTTP server on demand from JSON on stdin",
+                 description='Read {"name":"NAME","url":"URL","key":"TOKEN"} on stdin. '
+                 'The optional "header" selects a raw API key header and "skill" links a SKILL.md.')
     a = m.add_parser("add", help="add a server: `add NAME -- COMMAND [ARGS...]` or `add NAME --url URL`")
     a.add_argument("server", metavar="NAME")
     a.add_argument("--url", help="a server reached over HTTP")
@@ -1410,6 +1461,10 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--firefox", action="store_true", help="use Playwright Firefox (default: Chrome)")
     b.add_argument("--headed", action="store_true", help="show the local browser window (default: headless)")
     b.add_argument("--no-sandbox", action="store_true", help="launch Chromium with its sandbox disabled")
+    site = m.add_parser("search-site", help="search pages from one site in the local browser")
+    site.add_argument("url", help="first page to read, such as the site's home page")
+    site.add_argument("query", help="words to look for in rendered pages")
+    site.add_argument("--max-pages", type=int, default=8, help="maximum pages to visit (default 8, up to 20)")
     m.add_parser("remove", help="remove a server").add_argument("server", metavar="NAME")
     d_mcp = m.add_parser("_daemon", help=argparse.SUPPRESS)
     d_mcp.add_argument("server", metavar="NAME")

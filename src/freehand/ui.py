@@ -76,7 +76,7 @@ COMMAND_GROUPS = [
     ("Setup", {
         "/login": "sign in with ChatGPT, or save an OpenAI or Anthropic API key",
         "/logout": "remove the ChatGPT sign-in or a saved API key",
-        "/mcp": "your MCP servers and their tools",
+        "/mcp": "list MCP tools or register an endpoint",
         "/skills": "the skills a new session here is told about",
         "/theme": "dark or light colours, or auto (the terminal's)",
         "/vim": "vim keys in the input, or back to the usual ones",
@@ -1552,6 +1552,9 @@ class Interactive:
         """What ↑ brings back of a sent message: pasted text whole, an image file by its path (it attaches again);
         a clipboard image, which nothing can bring back, is left out."""
         text = self.expand_pastes(text)
+        from freehand import mcp
+        if mcp.registration_prompt(text) is not None:
+            return ""
         for n, path in self.image_paths.items():
             text = text.replace(f"[Image #{n}]", shlex.quote(path))
         return re.sub(r"\[Image #\d+\] ?", "", text)
@@ -1848,6 +1851,16 @@ class Interactive:
     def handle(self, text: str) -> str | None:
         stripped = text.strip()
         literal = bool(text[:1].isspace())
+        if stripped.startswith("/mcp"):
+            from freehand import mcp
+            if (payload := mcp.registration_prompt(self.expand_pastes(text))) is not None:
+                try:
+                    name = mcp.register(payload)
+                except (ValueError, OSError, mcp.McpError) as exc:
+                    self.say(str(exc), "err")
+                else:
+                    self.say(f"Registered {name}. Use /mcp {name} to list its tools.", "ok")
+                return None
         if not literal and stripped.startswith("!"):
             self.shell(stripped)
             return None

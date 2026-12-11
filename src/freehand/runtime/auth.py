@@ -203,6 +203,23 @@ class Store:
             self.save(data)
             return True
 
+    def mcp_credential(self, ref: str) -> dict[str, str]:
+        records = self.load().get("mcp_credentials")
+        record = records.get(ref) if isinstance(records, dict) else None
+        return record if isinstance(record, dict) else {}
+
+    def set_mcp_credential(self, ref: str, record: dict[str, str] | None) -> None:
+        with self._locked():
+            data = self.load()
+            records = data.get("mcp_credentials")
+            records = records if isinstance(records, dict) else {}
+            if record is None:
+                records.pop(ref, None)
+            else:
+                records[ref] = record
+            data["mcp_credentials"] = records
+            self.save(data)
+
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
         """Serialize refreshes across processes: refresh tokens rotate, and a race invalidates one of them."""

@@ -316,19 +316,35 @@ def save_setting(key: str, value: Any) -> None:
         write_settings(data)
 
 
-def save_mcp_server(name: str, spec: dict[str, Any] | None) -> bool:
+def save_mcp_server(name: str, spec: dict[str, Any] | None,
+                    credential: dict[str, str] | None = None) -> bool:
     with _settings_lock():
         settings = read_settings()
         servers = settings.get("mcp_servers")
         servers = servers if isinstance(servers, dict) else {}
+        previous = servers.get(name)
+        old_ref = previous.get("credential") if isinstance(previous, dict) else None
+        ref = uuid.uuid4().hex if credential else None
+        store = auth.Store()
         if spec is None:
             if name not in servers:
                 return False
             del servers[name]
         else:
+            if ref:
+                store.set_mcp_credential(ref, credential)
+                spec = {**spec, "credential": ref}
             servers[name] = spec
         settings["mcp_servers"] = servers
-        write_settings(settings)
+        try:
+            write_settings(settings)
+        except OSError:
+            if ref:
+                with contextlib.suppress(OSError):
+                    store.set_mcp_credential(ref, None)
+            raise
+        if isinstance(old_ref, str):
+            store.set_mcp_credential(old_ref, None)
     return True
 
 

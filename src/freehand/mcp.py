@@ -20,6 +20,7 @@ elicitation) are answered "not supported".
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import queue
@@ -31,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import deque
 from pathlib import Path
@@ -48,6 +50,83 @@ _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
 
 class McpError(Exception):
     """What went wrong with a server, in words for whoever ran the command."""
+
+
+def registration_prompt(text: str) -> str | None:
+    """Identify credential-bearing prompts before they reach history or the model."""
+    match = re.match(r"^/mcp[ \t]+add(?:\s+|$)", text.strip())
+    return text.strip()[match.end():] if match else None
+
+
+def http_url(value: Any) -> urllib.parse.SplitResult:
+    try:
+        if not isinstance(value, str) or re.search(r"[\s\x00-\x1f\x7f\\]", value):
+            raise ValueError
+        url = urllib.parse.urlsplit(value)
+        if (url.scheme not in ("https", "http") or not url.hostname or url.username is not None or url.fragment
+                or url.port == 0):
+            raise ValueError
+    except ValueError:
+        raise McpError("Use a valid HTTP(S) URL without credentials or a fragment.") from None
+    return url
+
+
+def register(payload: str) -> str:
+    """Register a user-supplied HTTP MCP connection without echoing its credential."""
+    from freehand import session
+
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        raise McpError('Use a JSON object with "name", "url", and optional "key", "header", and "skill".') from None
+    if not isinstance(data, dict):
+        raise McpError("MCP registration requires a JSON object.")
+    if set(data) - {"name", "url", "key", "header", "skill"}:
+        raise McpError("MCP registration has an unsupported field.")
+    name, url, key = data.get("name"), data.get("url"), data.get("key")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+        raise McpError("Give the server a name using letters, digits, underscores, dots, or hyphens.")
+    parsed = http_url(url)
+    credential = None
+    if "key" in data:
+        if not isinstance(key, str) or not key or not key.isascii() or any(ord(c) < 33 or ord(c) == 127 for c in key):
+            raise McpError("The key must be a nonempty token without whitespace.")
+        if parsed.scheme != "https" and not _loopback_host(parsed.hostname or ""):
+            raise McpError("An MCP endpoint with a key requires HTTPS or a loopback address.")
+        header = data.get("header", "Authorization")
+        if not isinstance(header, str) or not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", header):
+            raise McpError("Give a valid API key header name.")
+        credential = {"url": url, "header": header, "key": key}
+    elif "header" in data:
+        raise McpError("A key header requires a key.")
+    spec = {"url": url, "quiet": True}
+    if "skill" in data:
+        spec["skill"] = linked_skill(data["skill"])
+    session.save_mcp_server(name, spec, credential)
+    return name
+
+
+def _loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def linked_skill(value: Any) -> str:
+    from freehand import session
+
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise McpError("Give a skill directory or SKILL.md with a description in its frontmatter.")
+    path = Path(value).expanduser().resolve()
+    if path.is_dir():
+        path /= "SKILL.md"
+    skill = session.read_skill(path)
+    if path.name != "SKILL.md" or not skill or not skill["description"]:
+        raise McpError("Give a skill directory or SKILL.md with a description in its frontmatter.")
+    return str(path)
 
 
 def expand(value: Any) -> str:
@@ -167,6 +246,11 @@ class Stdio:
             self.proc.kill()
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Http:
     """A server at a URL: each message is a POST; its answer is one JSON message, or an event stream of them."""
 
@@ -174,6 +258,16 @@ class Http:
         self.url = str(spec["url"])
         value = str if spec.get("_literal") else expand
         self.headers = {str(k): value(v) for k, v in (spec.get("headers") or {}).items()}
+        self.key = ""
+        self.send_request = urllib.request.urlopen
+        if ref := spec.get("credential"):
+            record = auth.Store().mcp_credential(ref)
+            if record.get("url") != self.url or not record.get("key"):
+                raise McpError("The saved MCP key is unavailable for this endpoint. Register it again.")
+            self.key = record["key"]
+            header = record["header"]
+            self.headers[header] = f"Bearer {self.key}" if header.lower() == "authorization" else self.key
+            self.send_request = urllib.request.build_opener(_NoRedirect()).open
         self.session: str | None = None
         self.version: str | None = None
         self.inbox: deque[dict[str, Any]] = deque()
@@ -188,7 +282,7 @@ class Http:
             headers["MCP-Protocol-Version"] = self.version
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self.send_request(req, timeout=self.timeout) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":
@@ -211,7 +305,7 @@ class Http:
                     if body.strip():
                         self._take(body.decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:500].strip()
+            detail = exc.read(500).decode("utf-8", "replace").strip() if not self.key else ""
             raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise McpError(f"could not reach {self.url} ({getattr(exc, 'reason', exc)})") from None

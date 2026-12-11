@@ -799,3 +799,20 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         assert not page.exceptions, f"JS exceptions: {page.exceptions}"
     finally:
         stop(httpd, srv)
+
+
+def test_mcp_prompt_does_not_save_the_key_in_web_history(tmp_path, page):
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    try:
+        _type(page, '/mcp add {"name":"docs","url":"https://example.test/mcp","key":"local-test-key"}')
+        page.eval("saveDrafts()")
+        assert not page.eval("Object.values(localStorage).some(text => text.includes('local-test-key'))")
+        _press(page, "Enter", 13)
+        page.wait_for("document.body.innerText.includes('Registered docs')")
+        assert page.eval("input.value") == ""
+        assert not page.eval("Object.values(localStorage).some(text => text.includes('local-test-key'))")
+        assert "docs" in session.read_settings()["mcp_servers"]
+        assert not srv.requests
+    finally:
+        stop(httpd, srv)

@@ -380,3 +380,85 @@ def test_local_browser_setup_is_opt_in_and_scoped(tmp_path, monkeypatch, capsys)
     assert "--headless" not in spec["args"] and "--no-sandbox" in spec["args"]
     assert spec["env"] == {"PLAYWRIGHT_MCP_HEADLESS": "false"}
     assert session.context_block(tmp_path) == before
+
+
+@pytest.mark.parametrize("header", ["Authorization", "X-API-Key"])
+def test_register_stores_a_private_key_and_uses_it_only_at_its_endpoint(tmp_path, capsys, monkeypatch, header):
+    from freehand.runtime import auth
+
+    secret = "fixture-key"
+    seen = []
+
+    class Endpoint(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def do_POST(self):
+            message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, self.headers.get(header)))
+            if self.path == "/redirect":
+                self.send_response(307)
+                self.send_header("Location", "/destination")
+                self.end_headers()
+                return
+            method = message["method"]
+            result = {"protocolVersion": mcp.PROTOCOL, "capabilities": {"tools": {}}} if method == "initialize" else {
+                "tools": [{"name": "find", "description": "Search local fixture."}]}
+            self.send_response(200 if "id" in message else 202)
+            if "id" in message:
+                self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if "id" in message:
+                self.wfile.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        data = {"name": "docs", "url": url + "/mcp", "key": secret, "header": header}
+        before = session.context_block(tmp_path)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(data)))
+        assert cli.main(["mcp", "register"]) == 0
+        assert secret not in capsys.readouterr().out
+        assert secret not in session.settings_path().read_text()
+        assert session.context_block(tmp_path) == before
+        spec = mcp.servers(session.read_settings())["docs"]
+        ref = spec["credential"]
+        assert auth.Store().path.stat().st_mode & 0o777 == 0o600
+        assert cli.main(["mcp", "tools", "docs"]) == 0
+        assert "Search local fixture." in capsys.readouterr().out
+        want = f"Bearer {secret}" if header == "Authorization" else secret
+        assert seen == [("/mcp", want)] * 3
+        with pytest.raises(mcp.McpError, match="unavailable for this endpoint"):
+            mcp.Http({**spec, "url": url + "/other"})
+
+        assert mcp.register(json.dumps({**data, "url": url + "/redirect"})) == "docs"
+        assert not auth.Store().mcp_credential(ref)
+        assert cli.main(["mcp", "tools", "docs"]) == 1
+        assert "307" in capsys.readouterr().err
+        assert seen[-1] == ("/redirect", want) and len(seen) == 4
+        ref = mcp.servers(session.read_settings())["docs"]["credential"]
+        assert cli.main(["mcp", "remove", "docs"]) == 0
+        assert not auth.Store().mcp_credential(ref)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_registration_prompt_is_handled_before_model_or_history(tmp_path, capsys):
+    from types import SimpleNamespace
+
+    from freehand import ui
+
+    payload = json.dumps({"name": "docs", "url": "https://example.test/mcp", "key": "fixture-key"})
+    text = "/mcp add " + payload
+    seen = []
+    ui_host = SimpleNamespace(expand_pastes=lambda value: value, say=lambda *args: seen.append(args))
+    assert ui.Interactive.for_history(ui_host, text) == ""
+    assert ui.Interactive.handle(ui_host, text) is None
+    assert seen == [("Registered docs. Use /mcp docs to list its tools.", "ok")]
+    assert cli.main(["-p", text]) == 0
+    assert "Registered docs." in capsys.readouterr().out
+    assert not session.sessions_dir().exists()
+    with pytest.raises(mcp.McpError, match="HTTPS or a loopback address"):
+        mcp.register(json.dumps({"name": "bad", "url": "http://example.test/mcp", "key": "fixture-key"}))

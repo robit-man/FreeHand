@@ -1162,6 +1162,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "logout"]:
             hub.sign_out(str(data.get("service")))
             return hub.settings(hub.location(data))
+        if parts == ["api", "mcp", "register"]:
+            return self.register_mcp(str(data.get("prompt") or ""))
         if parts == ["api", "mcp"]:
             name = str(data.get("name") or "")
             if data.get("remove"):
@@ -1191,6 +1193,9 @@ class Handler(BaseHTTPRequestHandler):
                 linked_file_action(path, action, browser_url=url, editor=str(data.get("editor", "code")))
                 return {"ok": True}
             if action == "message":
+                text = str(data.get("text") or "")
+                if mcp.registration_prompt(text) is not None:
+                    return self.register_mcp(text)
                 images = []
                 for img in (data.get("images") or [])[:IMAGES_MAX]:
                     try:
@@ -1204,7 +1209,7 @@ class Handler(BaseHTTPRequestHandler):
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
-                return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
+                return {"result": c.send(hub.expand(c, text),
                                          images[:IMAGES_MAX], mode=mode)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
@@ -1261,6 +1266,16 @@ class Handler(BaseHTTPRequestHandler):
                 c.emit({"type": "title", "title": c.state().get("title") or ""})   # the other tabs
                 return {"state": c.state()}
         raise ApiError(404, "Not found.")
+
+
+    def register_mcp(self, prompt: str) -> dict[str, str]:
+        payload = mcp.registration_prompt(prompt)
+        if payload is None:
+            raise ApiError(400, "Use /mcp add followed by the connection JSON.")
+        try:
+            return {"result": "registered", "name": mcp.register(payload)}
+        except mcp.McpError as exc:
+            raise ApiError(400, str(exc)) from None
 
 
 def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
