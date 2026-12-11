@@ -1335,6 +1335,7 @@ class Interactive:
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
+        self.agent.prefill_listener = self.set_prefill_progress
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
@@ -1480,6 +1481,10 @@ class Interactive:
 
     def context_window(self) -> int | None:
         return contextwindow.window(self.agent.cfg)
+
+    def set_prefill_progress(self, progress: tuple[int, int] | None) -> None:
+        if self.prompt:
+            self.prompt.set_prefill_progress(progress)
 
     def toggle_computer(self, arg: str = "") -> str:
         """/computer: turn computer use on or off for this session (a harness note tells the model, or its first

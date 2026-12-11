@@ -72,6 +72,50 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
+def test_remote_chat_reports_runner_prefill_until_generation(monkeypatch):
+    agent = _dummy_agent("local-model", "https://inference.example/v1")
+    progress = []
+    agent.prefill_listener = progress.append
+    agent.sending = lambda *_: None
+    chunks = [
+        {"prompt_progress": {"total": 1000000, "cache": 100000, "processed": 125000},
+         "choices": [{"delta": {"role": "assistant", "content": None}}]},
+        {"prompt_progress": {"total": 1000000, "processed": 500000}},
+        {"choices": [{"delta": {"reasoning_content": "thinking"}}]},
+        {"prompt_progress": {"total": 1000000, "processed": 750000}},
+        {"choices": [{"delta": {"content": "Ready"}, "finish_reason": "stop"}]},
+    ]
+
+    def post(_agent, url, _headers, body, consume):
+        assert url == "https://inference.example/v1/chat/completions"
+        assert body["return_progress"] is True
+        stream = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+        return consume(io.BytesIO((stream + "data: [DONE]\n\n").encode()))
+
+    monkeypatch.setattr(providers, "_post", post)
+    result = providers.Chat().send(agent, None, "none")
+    assert progress == [(125000, 1000000), (500000, 1000000), None, None]
+    assert result["output"]["content"] == "Ready"
+
+
+def test_chat_retries_once_without_progress_when_server_rejects_the_extension(monkeypatch):
+    agent = _dummy_agent("local-model", "https://inference.example/v1")
+    agent.prefill_listener = lambda _: None
+    agent.sending = lambda *_: None
+    sent = []
+
+    def post(_agent, _url, _headers, body, _consume):
+        sent.append(body.get("return_progress"))
+        if body.get("return_progress"):
+            raise providers.HTTPStatusError(400, "unknown field return_progress")
+        return {"output": {"role": "assistant", "content": "Ready"}, "usage": {}}
+
+    monkeypatch.setattr(providers, "_post", post)
+    providers.Chat().send(agent, None, "none")
+    providers.Chat().send(agent, None, "none")
+    assert sent == [True, None, None]
+
+
 @pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M3.1-Flash"])
 @pytest.mark.parametrize("host", ["api.minimax.io", "api.minimax.cn", "api.minimaxi.com"])
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max", "off", "none", None])

@@ -730,6 +730,7 @@ class Agent:
             "session_id": uuid.uuid4().hex, "auth": None,
         }
         self.stream_listener: Callable[[str, dict[str, Any]], Any] | None = None   # sees every streamed event
+        self.prefill_listener: Callable[[tuple[int, int] | None], None] | None = None
         self._pending_summaries: list[str] = []
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration

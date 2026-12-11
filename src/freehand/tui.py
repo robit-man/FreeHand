@@ -9,6 +9,7 @@ moves back.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import textwrap
@@ -61,6 +62,7 @@ OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 for _mod in "235":
     ANSI_SEQUENCES[f"\x1b[13;{_mod}u"] = ANSI_SEQUENCES[f"\x1b[27;{_mod};13~"] = Keys.ControlJ
 BAR_MIN = 8                                           # cells: a context bar shorter than this is a percentage instead
+PREFILL_REFRESH = 0.2
 SPIN = "◜◠◝◞◡◟"                                       # a pen going round, for something being waited for
 REWIND = "\x00rewind"                                 # what read() returns for Esc Esc on an empty input
 HISTORY = "\x00history"                               # for Ctrl-R: search what was sent (self.left holds the input)
@@ -767,6 +769,10 @@ class InputArea:
         self.slam: meter.Slam | None = None
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
+        self._prefill_progress: tuple[int, int] | None = None
+        self._prefill_pending: tuple[int, int] | None = None
+        self._prefill_timer: asyncio.TimerHandle | None = None
+        self._prefill_drawn_at = 0.0
         self.log = log
         self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
                                              focused_element=self.input_window),
@@ -1400,6 +1406,30 @@ class InputArea:
             return [("class:dim", "enter queues a message")]
         return [("class:dim", "? for shortcuts")]
 
+    def set_prefill_progress(self, progress: tuple[int, int] | None) -> None:
+        loop = self.app.loop
+        if self.app.is_running and loop is not None:
+            loop.call_soon_threadsafe(self._queue_prefill_progress, progress)
+        else:
+            self._prefill_progress = progress
+
+    def _queue_prefill_progress(self, progress: tuple[int, int] | None) -> None:
+        self._prefill_pending = progress
+        if progress is None or self._prefill_progress is None:
+            if self._prefill_timer is not None:
+                self._prefill_timer.cancel()
+            self._draw_prefill()
+        elif self._prefill_timer is None and self._prefill_progress != progress:
+            delay = max(0.0, self._prefill_drawn_at + PREFILL_REFRESH - time.monotonic())
+            self._prefill_timer = asyncio.get_running_loop().call_later(delay, self._draw_prefill)
+
+    def _draw_prefill(self) -> None:
+        self._prefill_timer = None
+        if self._prefill_progress != self._prefill_pending:
+            self._prefill_progress = self._prefill_pending
+            self._prefill_drawn_at = time.monotonic()
+            self.app.invalidate()
+
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and cost on the right. A row too short for all of it first
         shortens the bar, then gives things up in this order: the bar (a percentage stays), the cost, the hint, the
@@ -1407,6 +1437,18 @@ class InputArea:
         slam plays the bar is up on the stage, so its place here stays empty."""
         width = self._width()
         model, level, tail = self.host.footer_parts()
+        palette = self.host.palette
+        prefill = self._prefill_progress
+        if prefill is not None:
+            processed, prompt_tokens = prefill
+            level = processed / prompt_tokens
+            meter_name = "prefill"
+            total = f" of {prompt_tokens:,} tokens"
+            palette = {**palette, "accent": palette["prefill"]}
+        else:
+            meter_name = "context"
+            tokens = getattr(self.host, "context_window", lambda: None)()
+            total = f" of {window_text(tokens)} tokens" if tokens else ""
         flash = time.time() < self.flash_until
         hint: Fragments = [("class:flash", self.flash_text)] if flash and not self.finding else self._hints()
         flash = flash or bool(self.finding)                 # the search's count is never given up either
@@ -1415,15 +1457,13 @@ class InputArea:
         box = [t for t in pieces if "$" not in t]
         size = lambda frags: sum(get_cwidth(t) for _, t in frags)            # noqa: E731
         nominal = meter.bar_width(width, self.bar_kind) if level is not None else 0
-        tokens = getattr(self.host, "context_window", lambda: None)()
-        total = f" of {window_text(tokens)} tokens" if tokens else ""
-
         def build(n: int, with_cost: bool, with_hint: bool, with_box: bool) -> tuple[Fragments, Fragments, int, str]:
-            label = "context " if n else f"{round(level * 100)}% context" if level is not None else ""
+            label = f"{meter_name} " if n else f"{round(level * 100)}% {meter_name}" if level is not None else ""
             right: Fragments = [("class:dim", label)] if label else []
             if n:
-                cells = meter.footer(level or 0.0, n, self.host.palette, self.bar_kind)
-                right += [("", " " * len(cells))] if self.slam else [(c.style(), c.ch) for c in cells]
+                cells = meter.footer(level or 0.0, n, palette, self.bar_kind)
+                hide = self.slam and prefill is None
+                right += [("", " " * len(cells))] if hide else [(c.style(), c.ch) for c in cells]
             if label and total:
                 right.append(("class:dim", total))
             for text in (cost if with_cost else []) + (box if with_box else []):

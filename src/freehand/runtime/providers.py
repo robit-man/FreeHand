@@ -959,17 +959,30 @@ class Chat:
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
-        agent.sending(body, "messages")
+        prefill = getattr(agent, "prefill_listener", None)
+        automatic_progress = (prefill and body.get("stream") and "return_progress" not in body
+                              and getattr(agent, "_no_prefill_endpoint", None) != url)
+        if automatic_progress:
+            body["return_progress"] = True
         try:
-            out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
-        except HTTPStatusError as exc:
-            if exc.status == 400 and "stream_options" in exc.body and body.get("stream_options"):
-                agent._no_stream_options = True
-                body = self.body(agent)
+            while True:
                 agent.sending(body, "messages")
-                out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
-            else:
-                raise
+                try:
+                    out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
+                    break
+                except HTTPStatusError as exc:
+                    if exc.status in (400, 422) and "return_progress" in exc.body and automatic_progress:
+                        agent._no_prefill_endpoint = url
+                        body.pop("return_progress")
+                        automatic_progress = False
+                    elif exc.status == 400 and "stream_options" in exc.body and body.get("stream_options"):
+                        agent._no_stream_options = True
+                        body.pop("stream_options")
+                    else:
+                        raise
+        finally:
+            if prefill:
+                prefill(None)
         if isinstance(out, dict) and "output" in out and "usage" in out:   # assembled by read_stream
             return out
         # A service that ignored "stream" answers with one JSON response, which must be a finished one.
@@ -1016,6 +1029,8 @@ class Chat:
         done = False
         started_reasoning = False
         refused = False
+        prefill = getattr(agent, "prefill_listener", None)
+        decoding = False
         for _event, data in iter_sse(lines):
             if data.strip() == "[DONE]":
                 done = True
@@ -1030,8 +1045,18 @@ class Chat:
             model = chunk.get("model") or model
             if chunk.get("usage"):
                 usage = chunk["usage"]
+            progress = chunk.get("prompt_progress")
+            if prefill and not decoding and isinstance(progress, dict):
+                processed, total = progress.get("processed"), progress.get("total")
+                if type(processed) is int and type(total) is int and 0 <= processed and 0 < total:
+                    prefill((processed, total) if processed < total else None)
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
+                if prefill and not decoding and (choice.get("finish_reason") is not None or any(
+                    delta.get(key) for key in ("content", "reasoning_content", "reasoning", "tool_calls", "refusal")
+                )):
+                    decoding = True
+                    prefill(None)
                 refused = refused or bool(delta.get("refusal"))
                 if delta.get("reasoning_details"):
                     _merge_stream_list(reasoning_details, delta["reasoning_details"])

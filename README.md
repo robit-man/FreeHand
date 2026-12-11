@@ -71,6 +71,10 @@ Freehand uses Ollama at `http://localhost:11434/v1` when there is no configured 
 Connections and model settings are shared across the terminal, web, and desktop. For Amazon Bedrock, Azure, Vertex
 AI, and other services, see the full provider setup. [Configuration](docs/config.md) · [Usage](docs/usage.md#providers)
 
+In the terminal, OpenAI-compatible servers that stream `prompt_progress` show a teal **prefill** meter with the
+runner's prompt token count. It updates at 200 ms intervals during prefill and returns to **context** as decoding starts.
+The same HTTP stream carries progress from a remote server.
+
 ## Browser and desktop
 
 Run `freehand web` to open the browser interface. It includes files, changes, a terminal, and model settings.

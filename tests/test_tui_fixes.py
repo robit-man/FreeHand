@@ -433,6 +433,29 @@ def footer(columns):
     return area, plain(area._footer())
 
 
+def test_footer_uses_a_distinct_prefill_bar_and_restores_context():
+    import asyncio
+
+    area, initial = footer(150)
+    assert "context" in initial
+
+    async def advance():
+        area._queue_prefill_progress((200_000, 1_000_000))
+        fragments = area._footer()
+        assert "prefill" in plain(fragments) and "context" not in plain(fragments)
+        assert "20% of 1,000,000 tokens" in plain(fragments)
+        assert any(DARK["prefill"].lower() in css for css, _ in fragments)
+        area._queue_prefill_progress((480_000, 1_000_000))
+        area._queue_prefill_progress((500_000, 1_000_000))
+        assert "20%" in plain(area._footer())
+        await asyncio.sleep(tui.PREFILL_REFRESH + 0.03)
+        assert "50%" in plain(area._footer())
+        area._queue_prefill_progress(None)
+        assert plain(area._footer()) == initial
+
+    asyncio.run(advance())
+
+
 def test_the_footer_keeps_the_cost_and_the_hint_before_the_bar_and_shell_mode_has_one_mark():
     _, at_70 = footer(70)
     assert "? for shortcuts" in at_70 and "≈$1.23" in at_70 and "42% context" in at_70 and "━" not in at_70
