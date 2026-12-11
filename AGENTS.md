@@ -27,6 +27,14 @@ uv run --no-project --python 3.9 python -I -c \
 When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm run test:build-deps`, and
 `npm run test:updates` inside `desktop/`.
 
+## npm releases
+
+Follow the [`freehand-local` npm release procedure](docs/releasing.md#freehand-local-npm-release). Run `npm whoami`
+and `npm publish` from the same temporary directory outside the checkout with explicit `--registry` and
+`--userconfig` flags. A project `.npmrc` takes precedence over the selected user config and caused a `401` with a
+valid release token during the 0.1.9 publish. Verify the intended account in the isolated directory before retrying
+authentication or asking for a replacement token.
+
 ## Layout
 
 - `src/freehand/runtime/`: the agent loop and providers. Standard library only, and it must import on Python 3.9,

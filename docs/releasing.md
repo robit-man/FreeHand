@@ -102,6 +102,50 @@ A configured workflow is not evidence that a signed installer has shipped. See
 
 Do not treat local partial test results or dependency-audit success as a substitute for the complete release checks.
 
+## Freehand-local npm release
+
+Publish the fork's `freehand-local` package from the tarball built at the verified release commit. During the 0.1.9
+release, npm returned `401` with a valid token because a project `.npmrc` supplied a different registry credential.
+`--userconfig` selects the user config file, and npm can still apply a higher-priority project config. An absolute
+tarball path also leaves the working directory's config in effect. Run the identity check and publish in the same
+temporary directory outside the checkout.
+[npm configuration files](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/)
+
+From the root of the verified checkout, set the release version and expected npm account below. Supply the token as
+the exported `FREEHAND_NPM_PUBLISH_TOKEN` environment variable through your credential mechanism. The temporary
+user config contains only the variable reference. Keep the token out of command arguments, shell history, and logs.
+
+```sh
+(
+  set +x
+  set -eu
+  version=X.Y.Z
+  expected_account=robit
+  registry=https://registry.npmjs.org/
+  : "${FREEHAND_NPM_PUBLISH_TOKEN:?Supply the npm publish token through the environment}"
+
+  python3 scripts/build-npm.py
+  tarball="$(pwd -P)/dist/freehand-local-$version.tgz"
+  test -f "$tarball"
+  publish_dir=$(mktemp -d /tmp/freehand-npm.XXXXXX)
+  printf '%s\n' '//registry.npmjs.org/:_authToken=${FREEHAND_NPM_PUBLISH_TOKEN}' > "$publish_dir/npmrc"
+  trap 'rm "$publish_dir/npmrc" && rmdir "$publish_dir"' EXIT
+  cd "$publish_dir"
+
+  account=$(npm whoami --registry "$registry" --userconfig "$publish_dir/npmrc")
+  printf 'npm account: %s\n' "$account"
+  test "$account" = "$expected_account"
+  npm publish "$tarball" --tag latest --registry "$registry" --userconfig "$publish_dir/npmrc"
+)
+```
+
+If authentication still fails in the isolated directory, check the registry and `npm whoami` result before
+replacing credentials. If `whoami` returns the expected account and publication fails, check that account's write
+access to `freehand-local` and the package's publishing policy. After publication, confirm the public `latest` tag
+points to the release version and the registry's `dist.integrity` matches the tarball you published. Install the
+public version into a temporary prefix and run `freehand --version`. If the version is listed but its tarball
+returns a cached `404`, check the response's `Age` and `Cache-Control` and retry after that cache entry expires.
+
 ## Desktop update acceptance
 
 The official feed is `microsoft/FreeHand` GitHub releases. The application stores its update channel explicitly;
