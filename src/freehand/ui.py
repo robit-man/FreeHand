@@ -909,7 +909,14 @@ class Renderer:
             self.title, self.summary_shown = match.group(1).strip(), match.end()
         elif final and self.summary.strip():
             first = self.summary.strip().splitlines()[0]
-            self.title, self.summary_shown = first[:100], self.summary.index(first) + len(first)
+            title = first[:100]
+            if self.thinking == "full" and len(first) > len(title):
+                # Plain Ollama reasoning often arrives as a single long line.
+                # A short heading must not consume text the heading did not show.
+                self.title = "Thinking"
+                self.summary_shown = 0
+            else:
+                self.title, self.summary_shown = title, self.summary.index(first) + len(first)
 
     def settle(self, finished: bool = True) -> None:
         """A reasoning step has ended: titles mode leaves one line in the past tense ("◇ Clarified …"), full mode

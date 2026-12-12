@@ -21,6 +21,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.text import Text
 
+from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import Driver, wait_until
 from test_mcp import STDIO_SERVER
@@ -751,3 +752,42 @@ def test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes():
     c.print("[link=https://x.example]linked[/link] words")                 # a hyperlink from anywhere else
     shown = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines if line.strip()]
     assert shown == ["See the docs (https://example.com/docs) now.", "linked words"]
+
+
+def test_long_single_line_thinking_keeps_the_tail_and_final_reply():
+    buf = io.StringIO()
+    r = ui.Renderer(Console(file=buf, width=48), thinking="full", live=True)
+    r.user("Explain the result.")
+
+    def event(name, data):
+        r("stream", {"event": name, "data": data})
+
+    reasoning = "We need to consider all of the evidence. " * 4 + "THINKING_TAIL."
+    event("response.reasoning_summary_part.added", {})
+    event("response.reasoning_summary_text.delta", {"delta": reasoning})
+    event("response.reasoning_summary_part.done", {})
+    event("response.output_text.delta", {"delta": "The first answer line.\n\n"})
+    event("response.output_text.delta", {"delta": "The final answer continues here and keeps its END_MARKER."})
+    event("response.output_item.done", {})
+    event("response.completed", {})
+    out = buf.getvalue()
+    assert out.count("THINKING_TAIL.") == 1
+    assert "first answer line" in out and "END_MARKER." in out
+    assert all(get_cwidth(line) <= 48 for line in out.splitlines())
+
+
+def test_terminal_renders_a_complete_non_streaming_chat_reply_after_thinking(tmp_path):
+    answer = "The first answer line.\n\nThe last answer line ends in FINAL_MARKER."
+    model = FakeChat([("json", {"reasoning": "Review the evidence once more.", "content": answer})])
+    session.save_setting("provider", "openai-chat")
+    session.save_setting("api_base", model.url)
+    directory = session.create(tmp_path, interactive=True)
+    driver = Driver(directory, tmp_path)
+    try:
+        driver.turn("Return the full answer.")
+        assert "first answer line" in driver.out
+        assert "FINAL_MARKER." in driver.out
+        assert len(model.requests) == 1
+    finally:
+        driver.quit()
+        model.close()

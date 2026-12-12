@@ -986,8 +986,18 @@ class Chat:
         if isinstance(out, dict) and "output" in out and "usage" in out:   # assembled by read_stream
             return out
         # A service that ignored "stream" answers with one JSON response, which must be a finished one.
-        return self.from_json(check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
+        result = self.from_json(check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
             (d["choices"][0] or {}).get("message"), dict) and (d["choices"][0] or {}).get("finish_reason") is not None))
+        message = result["output"]
+        if isinstance(reasoning := message.get("reasoning_content"), str) and reasoning:
+            agent._on_stream("response.reasoning_summary_part.added", {})
+            agent._on_stream("response.reasoning_summary_text.delta", {"delta": reasoning})
+            agent._on_stream("response.reasoning_summary_part.done", {})
+        if isinstance(content := message.get("content"), str) and content:
+            agent._on_stream("response.output_text.delta", {"delta": content})
+        agent._on_stream("response.output_item.done", {})
+        agent._on_stream("response.completed", {})
+        return result
 
     def from_json(self, data: dict[str, Any]) -> dict[str, Any]:
         choice = (data.get("choices") or [{}])[0]
