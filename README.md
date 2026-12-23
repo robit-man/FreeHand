@@ -18,9 +18,11 @@ On first launch, choose whether to trust the folder, then select an Ollama model
 for new sessions. Use `/model` or Alt+P to switch models. A running Qwen4 Hyperdrive installation is detected
 automatically. Use `freehand login hyperdrive` to select it when another connection is already configured.
 
-On a workstation with a compatible `llama-server` and the Ollama GPU negotiator, Freehand automatically accelerates
-local GGUF models with n-gram speculative decoding for coding turns. It keeps the same Ollama model picker and
-uses the regular Ollama API when a compatible server or GPU lease is unavailable.
+Freehand can accelerate local Ollama GGUF models with llama.cpp and n-gram speculative decoding. On Linux with
+CUDA it can use a compatible llama-server from Ollama and fit a context to available system and GPU memory.
+Freehand uses GPU leases on hosts with a broker. The turn reports the context allocated by the running backend,
+and Freehand can fall back to the regular Ollama API. The broker is part of
+[robit-man/ollama-unify](https://github.com/robit-man/ollama-unify).
 [Local inference settings](docs/config.md#local-inference-acceleration)
 
 Run `/telegram` to link a bot to the current session and work from your phone with live thinking, tool output,

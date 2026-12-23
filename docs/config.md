@@ -48,13 +48,14 @@ file; a session started with another `--provider` does not take them.
 
 ### Local inference acceleration
 
-Local Ollama chat sessions use `local_inference: "auto"` by default. On a host with a compatible llama.cpp
-`llama-server` and `docker gpu discover` / `docker gpu run` (the Ollama GPU negotiator), Freehand resolves the
-selected model's local GGUF weights through Ollama's model metadata. It starts a loopback server for the agent
-turn, including all tool calls, and releases its scoped GPU lease when the turn finishes or is interrupted.
-The saved model selection and connection continue to use Ollama. Cloud, custom connections and registered workflow providers keep their own API.
+Local Ollama chat sessions use `local_inference: "auto"` by default. Freehand resolves the selected model's
+local GGUF weights through Ollama's model metadata and starts a loopback llama.cpp server for the agent turn,
+including all tool calls. Where the Ollama GPU broker is installed, Freehand launches inside a GPU lease.
+On Linux with CUDA, Freehand can also launch directly when Docker or its GPU plugin is absent. The saved model
+selection and connection continue to use Ollama. Cloud, custom connections and registered workflow providers
+keep their own API. The broker is part of [robit-man/ollama-unify](https://github.com/robit-man/ollama-unify).
 
-The acceleration profile uses full GPU offload, layer splitting, flash attention, Q8 KV cache, one inference slot,
+The brokered profile uses full GPU offload, layer splitting, flash attention, Q8 KV cache, one inference slot,
 4096/1024 logical/physical batches, embedded Jinja chat templates and `ngram-mod` speculation with up to 64 draft
 tokens. The model architecture, weights, context limit and GPU UUIDs are discovered at runtime. When the context
 is automatic or set to the model's native maximum, Freehand fits it to the reserved GPUs and uses the server's
@@ -69,21 +70,28 @@ compatible lease. With `llama-fit-params`, it measures the allocation inside tha
 to a size that fits the budget, leaving the broker's safety reserve and a runtime margin. A multimodal projector
 runs on the CPU in this mode. Exclusive scopes are available for larger models and incompatible shared leases.
 
+Direct CUDA acceleration checks currently available system RAM and the free memory of visible CUDA devices.
+An integrated device shares the system memory budget. Freehand uses mmap and lazy loading where supported,
+fits CPU/GPU placement with llama.cpp, reserves extra device memory for vision, and uses 64-token batches.
+It estimates a starting context from the weight size and available cache budget, then tries smaller contexts
+if the server fails to start. Freehand uses the live slot's context for the turn and defaults to reserving
+up to 8,192 tokens for output. It can request that Ollama release the selected model through its normal unload
+API, which lets outstanding requests finish. A different resident Ollama model keeps its runner.
+
 | Setting | Meaning |
 |---|---|
 | `local_inference` | `"auto"` (default) or `"ollama"` for new sessions. |
 | `FREEHAND_LOCAL_INFERENCE` | Override the session setting (`auto` or `ollama`) for this process, including resumed sessions. |
-| `FREEHAND_LLAMA_SERVER` | Path or executable name of a compatible llama-server. By default Freehand searches PATH and the local `~/.cache/llama.cpp-a100/build/bin/llama-server` build. |
+| `FREEHAND_LLAMA_SERVER` | Path or executable name of a compatible llama-server. Freehand searches PATH, the local `~/.cache/llama.cpp-a100/build/bin/llama-server` build, and Ollama's adjacent installation libraries. |
 | `FREEHAND_LLAMA_FIT_PARAMS` | Optional path to compatible `llama-fit-params` for sharing GPU memory. Defaults to a sibling of llama-server or PATH. |
 | `FREEHAND_LLAMA_GPU_UUIDS` | Optional comma-separated exact GPU UUIDs. Otherwise Freehand selects a scope from the broker's eligible devices using model size and context. |
+| `FREEHAND_LLAMA_KV_TYPE` | KV cache type for direct CUDA launches. Defaults to `f16`. Use `q8_0` or `q4_0` with a llama.cpp build and model that support that cache type. |
 
 The server must support `--spec-type ngram-mod`, `--spec-ngram-mod-n-max`, `--fit` and Jinja templates. Freehand
-probes those options before reserving GPUs. Launch details are recorded in the session's `log/local-inference.log`.
-No inference request is sent to the fast server before its health check, speculative slot and broker lease
-readiness succeed. Freehand reuses matching speculative servers with verified active GPU leases, refuses to
-start inference when an unleased copy of the selected GGUF is already resident, and preserves a managed Ollama
-copy while it is serving requests. An idle selected model can transfer to the accelerated backend through
-Ollama's brokered unload API and reload through Ollama on demand. The terminal reports which backend it is using.
+probes those options before starting a server. Launch details are recorded in the session's `log/local-inference.log`.
+Freehand checks server health, the speculative slot, and the active lease on brokered hosts before sending a
+prompt. Freehand can reuse a matching speculative server with a verified GPU lease. The terminal reports
+which backend it is using.
 Reasoning effort is fitted to the live chat template's supported levels for accelerated calls.
 
 ### Models settings (web and desktop)

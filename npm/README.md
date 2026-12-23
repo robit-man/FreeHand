@@ -19,9 +19,21 @@ registered automatically; `freehand login hyperdrive` makes it the default conne
 Inside a session, run `/login openrouter`, `/login anthropic`, `/login openai`, `/login ollama` or another supported
 service to sign in and switch the current conversation. Saved credentials can be reused.
 
-With a compatible llama-server and Ollama GPU negotiator, local GGUF models automatically use n-gram
-speculative decoding when a GPU scope is available. Set `FREEHAND_LOCAL_INFERENCE=ollama` to use regular Ollama.
+## Local model acceleration
+
+Freehand can run local Ollama GGUF models directly in llama.cpp on Linux with CUDA. Pick your existing model
+with `/model`. Freehand discovers a compatible llama-server, including one installed with Ollama, and checks
+system RAM and GPU memory before starting a coding turn. It counts shared GPU memory once, reserves space for
+vision projectors, and tries a smaller context if startup fails. The terminal reports the context the live
+server allocated.
+
+On hosts with a broker, Freehand uses its GPU leases. On other supported hosts, it launches a temporary loopback
+server with n-gram speculative decoding. If acceleration is unavailable, Freehand uses regular Ollama.
+Set `FREEHAND_LOCAL_INFERENCE=ollama` to select regular Ollama explicitly. The broker is part of
+[robit-man/ollama-unify](https://github.com/robit-man/ollama-unify).
 [Local acceleration settings](https://github.com/robit-man/FreeHand/blob/main/docs/config.md#local-inference-acceleration)
+
+## Connect your workflow
 
 Run `/telegram` to pair a Telegram bot with your active session, stream model thinking and tool output, and send
 prompts or commands from your phone. [Telegram setup](https://github.com/robit-man/FreeHand/blob/main/docs/usage.md#telegram)

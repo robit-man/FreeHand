@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import hashlib
 import http.client
 import json
 import math
-import re
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -36,12 +37,32 @@ class AccelerationConflict(Unavailable):
     """An existing copy cannot safely be used or duplicated."""
 
 
+class BrokerAbsent(Unavailable):
+    """Docker or its GPU plugin is missing."""
+
+
+class StartupFailed(Unavailable):
+    """The selected runtime configuration did not start."""
+
+
+MIB = 1024 * 1024
+DIRECT_GPU_RESERVE = 1536
+DIRECT_RAM_RESERVE = 2048
+
+
 def server_binary() -> str | None:
     configured = os.environ.get("FREEHAND_LLAMA_SERVER")
     if configured:
         return shutil.which(os.path.expanduser(configured))
     cached = Path.home() / ".cache/llama.cpp-a100/build/bin/llama-server"
-    return shutil.which("llama-server") or shutil.which(str(cached))
+    binary = shutil.which("llama-server") or shutil.which(str(cached))
+    if binary:
+        return binary
+    ollama = shutil.which("ollama")
+    if ollama:
+        bundled = Path(ollama).resolve().parent.parent / "lib/ollama/llama-server"
+        return shutil.which(str(bundled))
+    return None
 
 
 def local_json(port: int, path: str, body: dict | None = None, *, expected: type = dict,
@@ -92,7 +113,15 @@ def model_files(model: str) -> tuple[list[Path], dict]:
 
 
 def discovery() -> dict:
-    result = subprocess.run(["docker", "gpu", "discover"], capture_output=True, text=True, timeout=10, check=True)
+    try:
+        result = subprocess.run(["docker", "gpu", "discover"], capture_output=True, text=True, timeout=10, check=True)
+    except FileNotFoundError as exc:
+        raise BrokerAbsent("Docker is not installed") from exc
+    except subprocess.CalledProcessError as exc:
+        if re.search(r"unknown command: docker gpu|['\"](?:docker )?gpu['\"] is not a docker command",
+                     exc.stderr or "", re.I):
+            raise BrokerAbsent("Docker has no GPU broker plugin") from exc
+        raise
     data = json.loads(result.stdout)
     if not isinstance(data, dict) or not data.get("available"):
         raise Unavailable("the GPU broker is unavailable")
@@ -200,11 +229,11 @@ def report(agent: Any, message: str, *, warning: bool = False) -> None:
 
 
 @contextlib.contextmanager
-def model_lock(agent: Any, weights: Path) -> Iterator[None]:
-    """Serialize local turns for the same weights across Freehand processes."""
-    root = auth.home() / "local-inference"
+def model_lock(agent: Any, weights: Path | None = None) -> Iterator[None]:
+    """Serialize turns for the same weights, and direct launches for the local CUDA device."""
+    root = auth.home() / "local-inference" if weights is not None else Path.home() / ".cache/freehand/local-inference"
     root.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(os.fsencode(weights.resolve())).hexdigest()
+    key = hashlib.sha256(os.fsencode(weights.resolve())).hexdigest() if weights is not None else "direct-cuda"
     with (root / f"{key}.lock").open("a") as lock:
         waiting = False
         while True:
@@ -213,7 +242,8 @@ def model_lock(agent: Any, weights: Path) -> Iterator[None]:
                 break
             except BlockingIOError:
                 if not waiting:
-                    report(agent, "Waiting for another Freehand turn using the same local model.")
+                    target = "the same local model" if weights is not None else "the local GPU"
+                    report(agent, f"Waiting for another Freehand turn using {target}.")
                     waiting = True
                 agent._sleep(0.25)
         try:
@@ -362,19 +392,163 @@ def server_help(binary: str) -> str:
     return help_text
 
 
+def cuda_devices(binary: str, env: dict) -> dict[str, int]:
+    probe = subprocess.run([binary, "--list-devices"], env=env, capture_output=True, text=True, timeout=10)
+    rows = re.findall(r"^\s*(CUDA\d+):.*\(\d+ MiB, (\d+) MiB free\)", probe.stdout + probe.stderr, re.M)
+    return {name: int(free) for name, free in rows} if probe.returncode == 0 else {}
+
+
+def cuda_environment(binary: str) -> tuple[dict, dict[str, int]]:
+    """Ollama installs its dynamically loaded CUDA backend beside its server libraries."""
+    env = os.environ.copy()
+    if requested := env.get("FREEHAND_LLAMA_GPU_UUIDS"):
+        selected = ",".join(uuid.strip() for uuid in requested.split(",") if uuid.strip())
+        if env.get("CUDA_VISIBLE_DEVICES", selected) != selected:
+            raise Unavailable("the requested GPUs differ from the CUDA visibility mask")
+        env["CUDA_VISIBLE_DEVICES"] = selected
+    root = Path(binary).resolve().parent
+    candidates = [env]
+    if root.name == "ollama" and not env.get("GGML_BACKEND_PATH"):
+        for backend in sorted(root.glob("cuda_v*/libggml-cuda.so"), reverse=True):
+            library_path = os.pathsep.join(filter(None, (str(backend.parent), env.get("LD_LIBRARY_PATH"))))
+            candidates.append({**env, "GGML_BACKEND_PATH": str(backend), "LD_LIBRARY_PATH": library_path})
+    for candidate in candidates:
+        if devices := cuda_devices(binary, candidate):
+            return candidate, devices
+    raise Unavailable("llama-server could not load a CUDA backend")
+
+
+def cuda_topology() -> dict[str, bool]:
+    """Read CUDA's integrated-memory attribute using the server's device visibility."""
+    driver = ctypes.CDLL("libcuda.so.1")
+    count = ctypes.c_int()
+    if driver.cuInit(0) or driver.cuDeviceGetCount(ctypes.byref(count)):
+        raise Unavailable("CUDA device topology is unavailable")
+    topology = {}
+    for ordinal in range(count.value):
+        device, integrated = ctypes.c_int(), ctypes.c_int()
+        if (driver.cuDeviceGet(ctypes.byref(device), ordinal)
+                or driver.cuDeviceGetAttribute(ctypes.byref(integrated), 18, device)):  # CU_DEVICE_ATTRIBUTE_INTEGRATED
+            raise Unavailable("CUDA device topology is unavailable")
+        topology[f"CUDA{ordinal}"] = bool(integrated.value)
+    return topology
+
+
+def check_direct_copies(weights: Path) -> None:
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        model_path = argument(process_args(int(proc.name)), "-m", "--model")
+        if model_path and Path(model_path).resolve() == weights.resolve():
+            raise AccelerationConflict(f"The selected GGUF is already running in llama-server PID {proc.name}.")
+
+
+def ollama_has_model(model: str) -> bool:
+    from freehand.contextwindow import tagged
+    resident = local_json(11434, "/api/ps").get("models") or []
+    target = tagged(model)
+    return any(target in (tagged(str(entry.get("name") or "")), tagged(str(entry.get("model") or "")))
+               for entry in resident)
+
+
+def retire_direct_copy(agent: Any, model: str) -> None:
+    if not ollama_has_model(model):
+        return
+    report(agent, "Waiting for Ollama to release the selected model for direct acceleration.")
+    agent._check_cancel()
+    # Ollama's scheduler waits for outstanding requests before expiring the runner.
+    local_json(11434, "/api/generate", {"model": model, "keep_alive": 0, "stream": False})
+    deadline = time.monotonic() + 15
+    while ollama_has_model(model):
+        if time.monotonic() >= deadline:
+            raise Unavailable("Ollama is still serving the selected model")
+        agent._sleep(0.5)
+
+
+def host_memory() -> tuple[int, int]:
+    meminfo = Path("/proc/meminfo").read_text()
+    ram = {name: int(kib) // 1024 for name, kib in re.findall(r"^(MemTotal|MemAvailable):\s+(\d+) kB", meminfo, re.M)}
+    total, available = ram["MemTotal"], ram["MemAvailable"]
+    root = Path("/sys/fs/cgroup")
+    group = re.search(r"^0::(/.*)$", Path("/proc/self/cgroup").read_text(), re.M)
+    if group:
+        directory = root / group[1].lstrip("/")
+        for path in (directory, *directory.parents):
+            if not path.is_relative_to(root):
+                break
+            limit_file = path / "memory.max"
+            if limit_file.is_file() and (limit := limit_file.read_text().strip()).isdigit():
+                current = int((path / "memory.current").read_text())
+                inactive = re.search(r"^inactive_file (\d+)$", (path / "memory.stat").read_text(), re.M)
+                reclaimable = min(current, int(inactive[1])) if inactive else 0
+                total = min(total, int(limit) // MIB)
+                available = min(available, max(0, int(limit) - current + reclaimable) // MIB)
+    return total, min(total, available)
+
+
+def kv_bytes_per_token(info: dict, cache: str) -> float:
+    arch = info.get("general.architecture", "")
+    recurrent = info.get(f"{arch}.attention.recurrent_layers")
+    layers = (recurrent.count(False) if isinstance(recurrent, list) else info.get(f"{arch}.block_count"))
+    heads, key, value = (info.get(f"{arch}.attention.{field}")
+                         for field in ("head_count_kv", "key_length", "value_length"))
+    if all(type(dimension) is int and dimension > 0 for dimension in (layers, heads, key, value)):
+        return layers * heads * (key + value) * {"f16": 2, "q8_0": 1.0625, "q4_0": 0.5625}[cache]
+    return 0
+
+
+def direct_contexts(weights_mib: int, per_token: float, requested: int, trained: int,
+                    ram: tuple[int, int], devices: dict[str, int], unified: dict[str, bool]) -> list[int]:
+    total, available = ram
+    dedicated = sum(max(0, free - DIRECT_GPU_RESERVE) for device, free in devices.items() if not unified[device])
+    shared = [free for device, free in devices.items() if unified[device]]
+    if not dedicated and shared:
+        # A shared GPU can only draw from memory already reported as system RAM.
+        available = min(available, max(shared))
+    if available < DIRECT_RAM_RESERVE + 1024 or not any(free > DIRECT_GPU_RESERVE for free in devices.values()):
+        raise Unavailable("there is insufficient free RAM or GPU memory for direct acceleration")
+    if weights_mib > total + dedicated - DIRECT_RAM_RESERVE:
+        raise Unavailable("the model weights exceed system RAM plus available dedicated VRAM")
+    budget = available + dedicated - DIRECT_RAM_RESERVE
+    # Full residency beyond this estimate is optional with mmap. llama.cpp fits actual placement and graph buffers.
+    resident_context = int(max(0, budget - weights_mib) * MIB / per_token) if per_token else 0
+    automatic = min(trained or 65536, max(65536, resident_context // 4096 * 4096))
+    target = requested if requested and requested != trained else automatic
+    minimum = min(target, 4096)
+    candidates = [target]
+    while candidates[-1] > minimum:
+        candidates.append(max(minimum, candidates[-1] // 2))
+    return [tokens for tokens in candidates if tokens == minimum or tokens * per_token <= budget * MIB]
+
+
 def launch_args(binary: str, help_text: str, files: list[Path], model: str, context: int, port: int,
-                scope: list[str], projector_type: str = "") -> list[str]:
+                scope: list[str], projector_type: str = "", *, direct_cache: str = "",
+                cpu_projector: bool = False) -> list[str]:
     # The broker exposes the reserved UUIDs as local CUDA device ordinals.
-    devices = ",".join(f"CUDA{i}" for i in range(len(scope)))
+    devices = ",".join(scope if direct_cache else [f"CUDA{i}" for i in range(len(scope))])
+    batch, ubatch = ("64", "64") if direct_cache else ("4096", "1024")
+    cache = direct_cache or "q8_0"
     args = [binary, "-m", str(files[0]), "--alias", model, "--device", devices,
-            "-ngl", "all", "--split-mode", "layer",
-            "--fit", "on", "-fa", "on", "-c", str(context), "-np", "1", "-b", "4096", "-ub", "1024",
-            "-ctk", "q8_0", "-ctv", "q8_0", "--spec-type", "ngram-mod", "--spec-ngram-mod-n-max", "64",
+            "-ngl", "auto" if direct_cache else "all", "--split-mode", "layer",
+            "--fit", "on", "-fa", "on", "-c", str(context), "-np", "1", "-b", batch, "-ub", ubatch,
+            "-ctk", cache, "-ctv", cache, "--spec-type", "ngram-mod", "--spec-ngram-mod-n-max", "64",
             "--jinja", "--metrics", "--slots", "--no-context-shift", "--host", "127.0.0.1", "--port", str(port)]
+    if direct_cache:
+        margins = [DIRECT_GPU_RESERVE] * len(scope)
+        if len(files) == 2 and not cpu_projector:
+            # The projector loads after the main model fit and uses the first device's remaining space.
+            margins[0] += math.ceil(files[1].stat().st_size / MIB) + 512
+        args.extend(["--fit-target", ",".join(map(str, margins))])
+        if "--load-mode" in help_text:
+            args.extend(["--load-mode", "mmap"])
+        if "--cache-ram" in help_text:
+            args.extend(["--cache-ram", "0"])
     if "--lazy-mode" in help_text:
-        args.extend(["--lazy-mode", "off"])
+        args.extend(["--lazy-mode", "on" if direct_cache else "off"])
     if len(files) == 2:
         args.extend(["--mmproj", str(files[1])])
+        if cpu_projector:
+            args.append("--no-mmproj-offload")
         if projector_type.startswith(("qwen2vl", "qwen2.5vl", "qwen25vl", "qwen3vl")):
             if "--image-min-tokens" in help_text:
                 args.extend(["--image-min-tokens", "1024"])
@@ -438,6 +612,116 @@ def close(process: subprocess.Popen) -> None:
             process.wait()
 
 
+def loopback_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def start_server(agent: Any, command: list[str], env: dict | None = None) -> subprocess.Popen:
+    with (agent.log_dir / "local-inference.log").open("ab") as log:
+        return subprocess.Popen([sys.executable, "-m", "freehand.local_inference", *command],
+                                stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, env=env)
+
+
+def wait_for_server(agent: Any, process: subprocess.Popen, port: int, model: str, info: dict,
+                    scope: list[str] = (), owner: str = "") -> dict:
+    deadline = time.monotonic() + 185
+    while time.monotonic() < deadline:
+        agent._check_cancel()
+        if (status := process.poll()) is not None:
+            detail = " or GPU admission" if owner else ""
+            raise StartupFailed(f"llama-server{detail} exited during startup (status {status})")
+        try:
+            healthy = local_json(port, "/health").get("status") == "ok"
+        except (OSError, http.client.HTTPException, ValueError):
+            healthy = False
+        if healthy:
+            props = local_json(port, "/props")
+            verify_vision(props, info)
+            actual = props.get("default_generation_settings", {}).get("n_ctx")
+            if props.get("model_alias") != model or type(actual) is not int or actual <= 0:
+                raise Unavailable("llama-server did not report the selected model and context")
+            slots = local_json(port, "/slots", expected=list)
+            if not slots or not all(slot.get("speculative") is True for slot in slots):
+                raise Unavailable("the model did not initialize speculative decoding")
+            if not owner:
+                if ollama_has_model(model):
+                    raise Unavailable("Ollama reloaded the selected model during direct acceleration startup")
+                return props
+            leases = discovery().get("active_leases") or []
+            if any(lease.get("owner") == owner and lease.get("state") == "active"
+                   and set(lease.get("gpu_uuids") or []) == set(scope) for lease in leases):
+                if managed_copies(broker_status(), model):
+                    raise Unavailable("Ollama still has a managed copy of the selected model resident")
+                return props
+        agent._sleep(1)
+    raise StartupFailed("llama-server did not become ready")
+
+
+def launch_direct(agent: Any, binary: str, help_text: str, files: list[Path], model: str, info: dict,
+                  requested: int, trained: int) -> tuple[subprocess.Popen, int, dict]:
+    if not sys.platform.startswith("linux"):
+        raise Unavailable("direct acceleration requires Linux with a CUDA device")
+    if "--fit-target" not in help_text:
+        raise Unavailable("llama-server cannot reserve a CUDA memory margin")
+    cache = os.environ.get("FREEHAND_LLAMA_KV_TYPE", "f16")
+    if cache not in ("f16", "q8_0", "q4_0"):
+        raise Unavailable("FREEHAND_LLAMA_KV_TYPE must be f16, q8_0, or q4_0")
+    env, devices = cuda_environment(binary)
+    env.setdefault("GGML_NO_BACKTRACE", "1")
+    topology = subprocess.run([sys.executable, "-m", "freehand.local_inference", "--cuda-topology"],
+                              env=env, capture_output=True, check=True, timeout=10)
+    unified = json.loads(topology.stdout)
+    if not devices.keys() <= unified.keys():
+        raise Unavailable("llama-server and CUDA disagree on visible device topology")
+    retire_direct_copy(agent, model)
+    weights_mib = math.ceil(sum(file.stat().st_size for file in files) / MIB)
+    per_token = kv_bytes_per_token(info, cache)
+    check_direct_copies(files[0])
+    ram = host_memory()
+    devices = cuda_devices(binary, env)
+    contexts = direct_contexts(weights_mib, per_token, requested, trained, ram, devices, unified)
+    projector_mib = math.ceil(files[1].stat().st_size / MIB) if len(files) == 2 else 0
+    while contexts:
+        context = contexts.pop(0)
+        agent._check_cancel()
+        scope = sorted((device for device, free in devices.items() if free > DIRECT_GPU_RESERVE),
+                       key=devices.get, reverse=True)
+        cpu_projector = (projector_mib > 0 and devices[scope[0]] < DIRECT_GPU_RESERVE + projector_mib + 1536
+                         and "--no-mmproj-offload" in help_text)
+        port = loopback_port()
+        args = launch_args(binary, help_text, files, model, context, port, scope,
+                           info.get("clip.projector_type", ""), direct_cache=cache, cpu_projector=cpu_projector)
+        vram = sum(devices[device] for device in scope if not unified[device])
+        shared = ", plus shared GPU memory" if any(unified[device] for device in scope) else ""
+        report(agent, f"Trying direct llama.cpp with {context:,} context tokens "
+                      f"({ram[1]:,} MiB available system RAM, {vram:,} MiB free dedicated VRAM{shared}).")
+        process = start_server(agent, args, env)
+        ready = False
+        try:
+            props = wait_for_server(agent, process, port, model, info)
+            if Path(str(props.get("model_path") or "")).resolve() != files[0].resolve():
+                raise AccelerationConflict("The direct server reported a different GGUF.")
+            ready = True
+            return process, port, props
+        except StartupFailed as exc:
+            if not contexts:
+                raise
+            report(agent, f"Direct llama.cpp startup at {context:,} context tokens failed ({exc}).", warning=True)
+        finally:
+            if not ready:
+                close(process)
+        if ollama_has_model(model):
+            raise Unavailable("Ollama reloaded the selected model during direct acceleration startup")
+        check_direct_copies(files[0])
+        ram, devices = host_memory(), cuda_devices(binary, env)
+        fit = direct_contexts(weights_mib, per_token, context, trained, ram, devices, unified)
+        contexts = [tokens for tokens in contexts if tokens in fit]
+    raise Unavailable("direct llama.cpp did not become ready")
+
+
 def supervise(command: list[str]) -> int:
     """A foreground broker invocation whose lifetime is tied to its parent's pipe."""
     child = subprocess.Popen(command, stdin=subprocess.DEVNULL)
@@ -446,7 +730,7 @@ def supervise(command: list[str]) -> int:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
     def watch_parent() -> None:
-        sys.stdin.buffer.read(1)
+        os.read(sys.stdin.fileno(), 1)
         if child.poll() is None:
             os.killpg(os.getpgrp(), signal.SIGINT)
             try:
@@ -483,10 +767,28 @@ def accelerated(agent: Any) -> Iterator[None]:
             model = str(cfg["model"])
             help_text = server_help(binary)
             files, info = model_files(model)
+            weights = files[0].resolve()
             locks.enter_context(model_lock(agent, files[0]))
-            discovered = discovery()
-            status = broker_status()
-            resident = existing_server(status, files[0], files[1].resolve() if len(files) == 2 else None)
+            trained = info.get(f"{info.get('general.architecture', '')}.context_length")
+            trained = trained if type(trained) is int and trained > 0 else 0
+            requested = cfg.get("context_window")
+            requested = requested if type(requested) is int and requested > 0 else 0
+            if requested and trained:
+                requested = min(requested, trained)
+            direct = False
+            resident = None
+            try:
+                discovered = discovery()
+            except BrokerAbsent:
+                direct = True
+            if direct:
+                locks.enter_context(model_lock(agent))
+                process, port, props = launch_direct(agent, binary, help_text, files, model, info, requested, trained)
+                effective = effective_config({**cfg, "max_output_tokens": cfg.get("max_output_tokens") or 8192},
+                                             f"http://127.0.0.1:{port}", props)
+            else:
+                status = broker_status()
+                resident = existing_server(status, files[0], files[1].resolve() if len(files) == 2 else None)
             if resident is not None:
                 port, props = resident
                 try:
@@ -496,12 +798,6 @@ def accelerated(agent: Any) -> Iterator[None]:
                 effective = effective_config(cfg, f"http://127.0.0.1:{port}", props, props["model_alias"])
                 report(agent, f"Reusing broker-leased llama.cpp on port {port} for {model}.")
             if effective is None:
-                trained = info.get(f"{info.get('general.architecture', '')}.context_length")
-                trained = trained if type(trained) is int and trained > 0 else 0
-                requested = cfg.get("context_window")
-                requested = requested if type(requested) is int and requested > 0 else 0
-                if requested and trained:
-                    requested = min(requested, trained)
                 fit = fit_binary(binary)
                 plan = shared_plan(discovered, status, model, files[0], info,
                                    requested or trained or 8192) if fit else None
@@ -522,9 +818,7 @@ def accelerated(agent: Any) -> Iterator[None]:
                         scope, budget = gpu_scope(discovered, files, info, requested or trained or 8192), 0
                 # A request for the full native window can use llama.cpp's automatic memory fit.
                 context = 0 if requested == trained else requested
-                with socket.socket() as sock:
-                    sock.bind(("127.0.0.1", 0))
-                    port = sock.getsockname()[1]
+                port = loopback_port()
                 owner = f"freehand-local-{os.getpid()}-{port}"
                 url = f"http://127.0.0.1:{port}"
                 ready = shlex.join([sys.executable, "-c", "import urllib.request; "
@@ -548,38 +842,9 @@ def accelerated(agent: Any) -> Iterator[None]:
                 command.extend(["--", *args])
                 allocation = f" ({budget:,} MiB shared GPU reservation)" if budget else ""
                 report(agent, f"Starting accelerated local inference for {model}{allocation}.")
-                with (agent.log_dir / "local-inference.log").open("ab") as log:
-                    process = subprocess.Popen([sys.executable, "-m", "freehand.local_inference", *command],
-                                               stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
-                                               start_new_session=True)
-                deadline = time.monotonic() + 185
-                while time.monotonic() < deadline:
-                    agent._check_cancel()
-                    if process.poll() is not None:
-                        raise Unavailable("llama-server or GPU admission exited during startup")
-                    try:
-                        healthy = local_json(port, "/health").get("status") == "ok"
-                    except (OSError, http.client.HTTPException, ValueError):
-                        healthy = False
-                    if healthy:
-                        props = local_json(port, "/props")
-                        verify_vision(props, info)
-                        actual = props.get("default_generation_settings", {}).get("n_ctx")
-                        if props.get("model_alias") != model or type(actual) is not int or actual <= 0:
-                            raise Unavailable("llama-server did not report the selected model and context")
-                        slots = local_json(port, "/slots", expected=list)
-                        if not slots or not all(slot.get("speculative") is True for slot in slots):
-                            raise Unavailable("the model did not initialize speculative decoding")
-                        leases = discovery().get("active_leases") or []
-                        if any(lease.get("owner") == owner and lease.get("state") == "active"
-                               and set(lease.get("gpu_uuids") or []) == set(scope) for lease in leases):
-                            if managed_copies(broker_status(), model):
-                                raise Unavailable("Ollama still has a managed copy of the selected model resident")
-                            effective = effective_config(cfg, url, props)
-                            break
-                    agent._sleep(1)
-                if effective is None:
-                    raise Unavailable("llama-server did not become ready")
+                process = start_server(agent, command)
+                props = wait_for_server(agent, process, port, model, info, scope, owner)
+                effective = effective_config(cfg, url, props)
         except AccelerationConflict:
             raise
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError,
@@ -596,7 +861,7 @@ def accelerated(agent: Any) -> Iterator[None]:
             agent.cfg = effective
             agent.accelerated_endpoint = {"api_base": effective["api_base"], "source": cfg["api_base"],
                                           "model": model, "alias": props["model_alias"],
-                                          "weights": str(files[0].resolve())}
+                                          "weights": str(weights)}
         yield
     finally:
         agent.cfg = cfg
@@ -609,6 +874,12 @@ def accelerated(agent: Any) -> Iterator[None]:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--cuda-topology"]:
+        try:
+            print(json.dumps(cuda_topology()))
+        except (Unavailable, OSError) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
     if sys.argv[1:2] == ["--shared-worker"]:
         try:
             shared_worker(int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[6:])

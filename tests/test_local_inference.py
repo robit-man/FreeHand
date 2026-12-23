@@ -1,5 +1,6 @@
 """Exercise local acceleration without starting a GPU workload or contacting a model API."""
 from contextlib import contextmanager
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -163,6 +164,134 @@ def test_failed_launch_falls_back_before_sending(launch, monkeypatch):
         assert stopped == [proc]
     assert len(commands) == 1
     assert stopped == [proc]
+
+
+def test_discovery_distinguishes_a_missing_broker_from_a_broker_error(monkeypatch):
+    def run(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, args[0], stderr=message)
+
+    monkeypatch.setattr(fast.subprocess, "run", run)
+    message = "docker: unknown command: docker gpu"
+    with pytest.raises(fast.BrokerAbsent):
+        fast.discovery()
+    message = "GPU admission is unavailable"
+    with pytest.raises(subprocess.CalledProcessError):
+        fast.discovery()
+
+
+def test_direct_context_fit_does_not_add_shared_gpu_memory_to_host_ram():
+    weights = 23000
+    ram = (30000, 25000)
+    devices = {"CUDA0": 23500}
+    shared = {"CUDA0": True}
+    dedicated = {"CUDA0": False}
+    args = (weights, 32768, 0, 1048576, ram, devices)
+    assert fast.direct_contexts(*args, shared)[0] == 65536
+    assert fast.direct_contexts(*args, dedicated)[0] > 65536
+    with pytest.raises(fast.Unavailable, match="model weights exceed"):
+        fast.direct_contexts(35000, *args[1:], shared)
+    constrained = fast.direct_contexts(weights, 1024 * 1024, 131072, 1048576, ram, devices, shared)
+    assert constrained[0] == 16384
+    assert constrained[-1] == 4096
+
+
+def test_host_memory_includes_parent_cgroup_limit_and_reclaimable_file_cache(tmp_path, monkeypatch):
+    files = {
+        "/proc/meminfo": "MemTotal: 33554432 kB\nMemAvailable: 25165824 kB\n",
+        "/proc/self/cgroup": "0::/parent/child\n",
+        "/sys/fs/cgroup/parent/child/memory.max": "max\n",
+        "/sys/fs/cgroup/parent/memory.max": f"{8192 * fast.MIB}\n",
+        "/sys/fs/cgroup/parent/memory.current": f"{6144 * fast.MIB}\n",
+        "/sys/fs/cgroup/parent/memory.stat": f"anon 0\ninactive_file {1536 * fast.MIB}\n",
+    }
+    for name, data in files.items():
+        path = tmp_path / name.lstrip("/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+    monkeypatch.setattr(fast, "Path", lambda name: tmp_path / Path(name).relative_to("/"))
+    assert fast.host_memory() == (8192, 3584)
+
+
+def test_without_broker_direct_launch_rechecks_memory_and_retries(launch, monkeypatch):
+    agent, original, commands, stopped, proc = launch
+    weights = agent.log_dir / "weights"
+    projector = agent.log_dir / "vision"
+    with projector.open("wb") as file:
+        file.truncate(1700 * fast.MIB)
+    monkeypatch.setattr(fast.sys, "platform", "linux")
+    monkeypatch.setattr(fast, "model_files", lambda model: ([weights, projector], {}))
+    monkeypatch.setattr(fast, "server_help", lambda binary: "--fit-target --load-mode --lazy-mode --cache-ram")
+
+    def missing():
+        raise fast.BrokerAbsent()
+
+    monkeypatch.setattr(fast, "discovery", missing)
+    monkeypatch.setattr(fast, "broker_status", lambda: pytest.fail("the GPU broker is absent"))
+    monkeypatch.setattr(fast, "cuda_environment", lambda binary: ({}, {"CUDA0": 14000}))
+    monkeypatch.setattr(fast, "cuda_devices", lambda binary, env: {"CUDA0": 14000})
+    monkeypatch.setattr(fast.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout='{"CUDA0": false}'))
+    monkeypatch.delenv("FREEHAND_LLAMA_KV_TYPE", raising=False)
+    monkeypatch.setattr(fast, "host_memory", lambda: (32000, 19000))
+    monkeypatch.setattr(fast, "check_direct_copies", lambda _: None)
+    monkeypatch.setattr(fast, "ollama_has_model", lambda _: False)
+    monkeypatch.setattr(fast, "retire_direct_copy", lambda *_: None)
+
+    def ready(agent, process, port, model, info):
+        if len(commands) == 1:
+            raise fast.StartupFailed("mocked fit failure")
+        return {"model_path": str(weights), "model_alias": model, "default_generation_settings": {"n_ctx": 32768}}
+
+    monkeypatch.setattr(fast, "wait_for_server", ready)
+    with fast.accelerated(agent):
+        first, second = commands
+        assert first[0] == second[0] == "/test/llama-server"
+        assert fast.argument(first, "-c") == "65536"
+        assert fast.argument(second, "-c") == "32768"
+        assert fast.argument(second, "-ngl") == "auto"
+        assert fast.argument(second, "--fit-target") == str(fast.DIRECT_GPU_RESERVE + 1700 + 512)
+        assert fast.argument(second, "-b") == fast.argument(second, "-ub") == "64"
+        assert fast.argument(second, "--lazy-mode") == "on"
+        assert fast.argument(second, "-ctk") == "f16"
+        assert agent.cfg["context_window"] == 32768
+        assert agent.cfg["max_output_tokens"] == 8192
+        assert stopped == [proc]
+    assert agent.cfg is original
+    assert stopped == [proc, proc]
+
+
+def test_broker_failure_does_not_start_a_direct_server(launch, monkeypatch):
+    agent, original, commands, _, _ = launch
+
+    def denied():
+        raise fast.Unavailable("GPU admission is blocked")
+
+    monkeypatch.setattr(fast, "discovery", denied)
+    monkeypatch.setattr(fast, "launch_direct", lambda *args: pytest.fail("direct launch would bypass admission"))
+    with fast.accelerated(agent):
+        assert agent.cfg is original
+    assert not commands
+
+
+def test_direct_transfer_retires_only_the_selected_ollama_model(monkeypatch):
+    model = "selected:latest"
+    resident = [{"model": "embedding:latest"}]
+    requests = []
+    agent = SimpleNamespace(log=lambda text: None, _check_cancel=lambda: None)
+
+    def request(port, path, body=None):
+        if path == "/api/ps":
+            return {"models": resident}
+        requests.append((path, body))
+        resident.pop()
+        return {"done_reason": "unload"}
+
+    monkeypatch.setattr(fast, "local_json", request)
+    fast.retire_direct_copy(agent, model)
+    assert not requests
+    resident.append({"name": model})
+    fast.retire_direct_copy(agent, "selected")
+    assert requests == [("/api/generate", {"model": "selected", "keep_alive": 0, "stream": False})]
+    assert resident == [{"model": "embedding:latest"}]
 
 
 def test_opt_out_and_other_connections_never_start_acceleration(launch, monkeypatch):
