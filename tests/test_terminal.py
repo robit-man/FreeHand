@@ -2,6 +2,7 @@
 area at narrow widths, signing in from inside a session, and /mcp, /diff, /copy, /help and /status."""
 from __future__ import annotations
 
+import base64
 import io
 import json
 import stat
@@ -12,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -25,7 +27,7 @@ from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import Driver, wait_until
 from test_mcp import STDIO_SERVER
-from freehand import brand, meter, session, style, tui, ui
+from freehand import ascii_image, brand, meter, session, style, tui, ui
 from freehand.runtime import auth, providers
 
 DARK, LIGHT = style.PALETTES["dark"], style.PALETTES["light"]
@@ -105,7 +107,7 @@ def test_the_spectrum_is_for_the_mark_and_the_context_bar_is_one_calm_colour():
         assert {c.fg for c in half[:12]} == {p["accent"].lower()} and {c.fg for c in half[12:24]} == {p["rule"]}
 
 
-def test_the_header_is_the_ouroboros_and_what_this_session_is(tmp_path, monkeypatch):
+def test_the_header_shows_the_snake_and_gpu_beside_session_details(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-in-the-environment")
     d = session.create(tmp_path, interactive=True, overrides={"provider": providers.RESPONSES})
     app = ui.Interactive(d, tmp_path, pt_output=DummyOutput())
@@ -118,13 +120,31 @@ def test_the_header_is_the_ouroboros_and_what_this_session_is(tmp_path, monkeypa
     for label in ("session", "workspace", "model", "provider", "version"):
         assert label in text
     assert "gpt-6.1-sol" in text and "new · " in text
+    assert "A100" in text and "DON'T TREAD ON ME" in text
     assert "Freehand" not in text and "Give the model" not in text               # no name, no slogan
 
     narrow = io.StringIO()
     app.print_banner(Console(file=narrow, force_terminal=False, width=30))
     words = "\n".join(t.plain for t in brand.banner([("model", Text("m"))], drawn=False))
     for text in (narrow.getvalue(), words):                                      # no room: only the rows
-        assert "model" in text and "<:" not in text
+        assert "model" in text and "TREAD" not in text
+    ascii_banner = brand.banner([("model", Text("m"))], ascii_only=True)
+    assert all(line.plain.isascii() for line in ascii_banner)
+
+
+def test_ascii_image_preview_renders_a_bounded_local_image():
+    source = io.BytesIO()
+    Image.new("RGB", (40, 100), "gold").save(source, format="PNG")
+    payload = "data:image/png;base64," + base64.b64encode(source.getvalue()).decode()
+    art = ascii_image.preview(payload, columns=18, rows=6)
+    assert art is not None and art.plain.strip()
+    lines = art.plain.splitlines()
+    assert len(lines) == 6 and all(line.isascii() and len(line) <= 18 for line in lines)
+    assert ascii_image.preview("https://example.test/image.png", columns=18) is None
+    assert ascii_image.preview("data:image/png;base64,abcd", columns=18) is None
+    display, output = renderer(width=30)
+    display("image_preview", {"payloads": [payload]})
+    assert any(line.strip() for line in output.getvalue().splitlines())
 
 
 # ---- what a turn leaves on screen -------------------------------------------------------------------------------- #

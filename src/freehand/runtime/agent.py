@@ -524,7 +524,7 @@ def _edit_tokens(value: Any, out: list[tuple[str, str]]) -> None:
         out.append(("o", json.dumps(value)))
 
 
-def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] | None:
+def viewed_images(before: list[Any], after: list[Any], payloads: list[str] | None = None) -> list[dict[str, int]] | None:
     """When an edit only puts images into the transcript, the way the prompt tells the model to view one, the new
     images' sizes; None when it changed anything else. Short labels beside the images, a user message holding them,
     and images taken out at the same time (swapping a screenshot for a newer one) still count as viewing."""
@@ -547,6 +547,8 @@ def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] |
             return None
     if i < len(a) or label > VIEW_LABEL_CHARS:
         return None
+    if payloads is not None:
+        payloads.extend(added)
     return [image_size(d) for d in added]
 
 
@@ -809,6 +811,7 @@ class Agent:
         }
         self.stream_listener: Callable[[str, dict[str, Any]], Any] | None = None   # sees every streamed event
         self.prefill_listener: Callable[[tuple[int, int] | None], None] | None = None
+        self.image_view_listener: Callable[[list[str]], None] | None = None
         self._pending_summaries: list[str] = []
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
@@ -1176,7 +1179,8 @@ class Agent:
         t1, i0, i1 = estimate_tokens(t0, old, items)
         self.context_est = t1
         # the model viewing images (adding them, as the prompt says to) rather than editing what it has seen
-        viewed = viewed_images(old, items) if when != "between turns" else None
+        payloads: list[str] | None = [] if self.image_view_listener else None
+        viewed = viewed_images(old, items, payloads) if when != "between turns" else None
         if self.goal_note_reminder is not None and not viewed and (len(items) < before or t1 < t0):
             self._restore_goal_notes = True
         self.journal("transcript_edit", when=when, items_before=before, items_after=len(items), tail=len(tail),
@@ -1185,6 +1189,8 @@ class Agent:
         self.observe("transcript_edit", when=when, before=before, after=len(items), bytes_before=self.saved_bytes,
                      bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1, images_before=i0,
                      images_after=i1, viewed=viewed)
+        if payloads and self.image_view_listener:
+            self.image_view_listener(payloads)
 
     def sync(self) -> bool:
         """Between turns: take up what another Freehand process did with this session since this one last saved it

@@ -44,8 +44,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, agents, brand, cli, connections, contextwindow, export, goalnotes, goals, hooks,
-                      inputs, meter, selfupdate, session, style, telegram, tui, usercommands)
+from freehand import (__version__, agents, ascii_image, brand, cli, connections, contextwindow, export, goalnotes,
+                      goals, hooks, inputs, meter, selfupdate, session, style, telegram, tui, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import (GOAL_CREATED, Agent, Cancelled, SessionBusy, TurnRate, image_mime, image_part,
                                     plan_signs)
@@ -919,6 +919,8 @@ class Renderer:
             self.spinner.start("thinking")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
+        elif kind == "image_preview":
+            self.image_previews(data["payloads"])
         elif kind == "delivered":
             self.user(str(data.get("text", "")), source=data.get("source"))
 
@@ -1292,6 +1294,11 @@ class Renderer:
         t0, t1 = int(data.get("tokens_before") or 0), data.get("tokens_after_est")
         meta = Text(f"≈{'+' if t1 >= t0 else '-'}{kfmt(abs(t1 - t0))} tokens", style="dim") if t0 and t1 is not None else None
         self.c.print(self.header("view_image", {}, meta, parts=[("accent", "◉ "), ("", "Viewed " + viewed_note(data["viewed"]))]))
+
+    def image_previews(self, payloads: list[str]) -> None:
+        for payload in payloads:
+            if art := ascii_image.preview(payload, columns=min(40, self.c.width - 5)):
+                self.c.print(self.threaded(art, Text(PIPE + "  ", style="rule")), no_wrap=True)
 
     # ---- replay of a resumed session ---------------------------------------------------------------------------- #
     def cut_note(self) -> None:
@@ -1744,6 +1751,7 @@ class Interactive:
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
         self.agent.prefill_listener = self.set_prefill_progress
+        self.agent.image_view_listener = lambda payloads: self.observe("image_preview", {"payloads": payloads})
         self.agent.goal_creator = self.create_goal
         self.agent.checkpoint_for_update = self.checkpoint_for_update
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -1769,7 +1777,7 @@ class Interactive:
                 if self.queued_sources:
                     self.queued_sources.pop(0)
         bridge = self.telegram_bridge
-        if bridge is not None:
+        if bridge is not None and kind != "image_preview":
             if kind == "delivered" and data.get("source") != "telegram":
                 bridge.enqueue("terminal_user", text=str(data.get("text") or ""))
             elif not (self.renderer.thinking == "off" and kind == "stream"
@@ -2052,7 +2060,7 @@ class Interactive:
             self.replay()
 
     def print_banner(self, c: Console) -> None:
-        """The ouroboros, and beside it what this session is: new or resumed, the workspace, the model and how
+        """The snake and GPU, and beside them what this session is: new or resumed, the workspace, the model and how
         requests are signed. A long folder keeps its end, which is what tells it apart."""
         cfg, plan = self.agent.cfg, plan_text(self.agent).split(" · Manage")[0].removeprefix("Using ")
         provider = str(cfg.get("provider") or "openai-responses")
@@ -2070,7 +2078,8 @@ class Interactive:
                 ("model", Text(model)),
                 ("provider", Text(" · ".join(x for x in (provider, plan, window) if x))),
                 ("version", Text(__version__, style="dim"))]
-        c.print(Deferred(lambda: Group(*brand.banner(rows, drawn=drawn))), overflow="ellipsis", no_wrap=True)
+        c.print(Deferred(lambda: Group(*brand.banner(rows, drawn=drawn, ascii_only=c.options.ascii_only,
+                                                     ink=self.renderer.p["warn"]))), overflow="ellipsis", no_wrap=True)
 
     def replay(self, resumed: bool = True, every: bool = False) -> None:
         """The conversation so far, drawn as it looked live: each turn closed by its receipt ("Worked for …", as
@@ -4534,6 +4543,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                      Renderer(console, workdir=workdir,
                               theme=session.load_settings().get("theme")))
     agent.observer = renderer
+    if json_out is None:
+        agent.image_view_listener = renderer.image_previews
     if json_out is not None:
         renderer.emit({"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name, "path": str(session_dir),
                        "version": __version__, "resumed": message is not None})

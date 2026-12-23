@@ -16,6 +16,8 @@ Choose an installed model on the first run. Freehand remembers it for new sessio
 `freehand models` to list models from the terminal. A running Qwen4 Hyperdrive installation is detected and
 registered automatically; `freehand login hyperdrive` makes it the default connection.
 
+The terminal can show a compact color ASCII preview when the model opens an inline image.
+
 Inside a session, run `/login openrouter`, `/login anthropic`, `/login openai`, `/login ollama` or another supported
 service to sign in and switch the current conversation. Saved credentials can be reused.
 

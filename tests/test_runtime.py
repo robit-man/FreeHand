@@ -603,7 +603,9 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
               {"role": "user", "content": [{"type": "text", "text": "earlier"}, shown]}]
     labelled = [{"role": "user", "content": [{"type": "text", "text": "look at my screenshots"},
                                              {"type": "text", "text": "[screenshots attached]"}, image, image]}, *before[1:]]
-    assert mod.viewed_images(before, labelled) == [{"kb": 0, "w": 1400, "h": 954}] * 2
+    previews = []
+    assert mod.viewed_images(before, labelled, previews) == [{"kb": 0, "w": 1400, "h": 954}] * 2
+    assert previews == [png, png]
     swapped = [*before[:2], {"role": "user", "content": [{"type": "text", "text": "earlier"}, image]}]
     assert mod.viewed_images(before, swapped) == [{"kb": 0, "w": 1400, "h": 954}]
     appended = [*before, {"type": "message", "role": "user", "content": [
@@ -612,4 +614,5 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(labelled, before) is None                       # images taken out: an edit
     assert mod.viewed_images(before, [before[0], *labelled[1:2], *before[2:]]) is None
     assert mod.viewed_images(before, [{"role": "user", "content": "rewritten"}, *before[1:], appended[-1]]) is None
-    assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
+    assert mod.viewed_images(before, [*before[1:], appended[-1]], previews) is None
+    assert previews == [png, png]
