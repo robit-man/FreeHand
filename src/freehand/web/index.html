@@ -4,25 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Freehand</title>
+<title>Freehand Local</title>
 <script src="/auth.js"></script>
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/svg+xml" href="snake-a100.svg">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/panels.css">
 <link rel="stylesheet" href="/file-icons.css">
 </head>
 <body>
-<script src="/pen.js"></script>
-<script src="/splash.js"></script>
-<script src="/welcome-motion.js"></script>
 <div id="app">
   <aside id="side" aria-label="Sessions">
     <div class="drag"></div>
     <div class="brand">
       <span class="logo">
-        <img class="on-light" src="logo-on-light.svg" alt="Freehand">
-        <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
+        <img src="snake-a100.svg" alt="" width="30" height="34">
+        <span class="brand-name" role="img" aria-label="Freehand Local">FREEHAND <span class="brand-local">LOCAL</span>
+        </span>
       </span>
       <span class="brand-tools">
         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
@@ -87,12 +85,19 @@
     </header>
 
     <div id="findbar" role="search" hidden>
-      <input id="findtext" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation"
-             autocomplete="off" spellcheck="false">
-      <span id="findcount"></span>
-      <button id="findprev" class="icon" type="button" aria-label="Previous match">↑</button>
-      <button id="findnext" class="icon" type="button" aria-label="Next match">↓</button>
-      <button id="findclose" class="icon" type="button" aria-label="Close">✕</button>
+      <div class="find-row">
+        <input id="findtext" type="search" placeholder="Find in this conversation"
+               aria-label="Find in this conversation" autocomplete="off" spellcheck="false">
+        <span id="findcount"></span>
+        <button id="findprev" class="icon" type="button" aria-label="Previous match">↑</button>
+        <button id="findnext" class="icon" type="button" aria-label="Next match">↓</button>
+        <button id="findclose" class="icon" type="button" aria-label="Close">✕</button>
+      </div>
+      <button id="find-saved" type="button" class="quiet" aria-controls="find-saved-results" hidden>
+        Search saved history
+      </button>
+      <section id="find-saved-results" aria-label="Saved history results" aria-live="polite" tabindex="0" hidden>
+      </section>
     </div>
     <!-- not a live region: a reply streams into it a few words at a time; #announce says when it is done -->
     <div id="log"></div>
@@ -131,6 +136,7 @@
   </aside>
 </div>
 
+<script src="/splash.js"></script>
 <dialog id="dialog" tabindex="-1"></dialog>
 <div id="toasts" aria-live="polite"></div>
 <input id="file" type="file" multiple hidden>

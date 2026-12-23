@@ -2,6 +2,7 @@
 :root {
   --bg: #ffffff; --side: #f7f7f8; --raised: #ffffff; --ink: #18181b; --soft: #3f3f46; --muted: #71717a;
   --faint: #a1a1aa; --hair: #e4e4e7; --hover: rgba(24, 24, 27, .05); --press: rgba(24, 24, 27, .09);
+  --brand-yellow: #8a6200; --stamp-bg: #272014; --stamp-ink: #ffdb68; --stamp-edge: #272014;
   --violet: #6b3ff2; --pink: #d92a5e; --red: #dc2626; --ok: #16803c; --amber: #a16207; --codebg: #f6f6f7;
   --syntax-keyword: #a33b75; --syntax-string: #26734d; --syntax-number: #956218;
   --syntax-function: #6550ad; --syntax-type: #28618b;
@@ -18,6 +19,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --brand-yellow: #eab928; --stamp-bg: #17140d; --stamp-ink: #ffdc72; --stamp-edge: #a68129;
     --bg: #0f0f11; --side: #141417; --raised: #18181c; --ink: #ededef; --soft: #c9c9cf; --muted: #9b9ba4;
     --faint: #6b6b75; --hair: #27272d; --hover: rgba(255, 255, 255, .06); --press: rgba(255, 255, 255, .1);
     --violet: #a48bff; --pink: #ff6f9f; --red: #f87171; --ok: #4ade80; --amber: #eab308; --codebg: #151518;
@@ -30,6 +32,7 @@
   }
 }
 :root[data-theme="dark"] {
+  --brand-yellow: #eab928; --stamp-bg: #17140d; --stamp-ink: #ffdc72; --stamp-edge: #a68129;
   --bg: #0f0f11; --side: #141417; --raised: #18181c; --ink: #ededef; --soft: #c9c9cf; --muted: #9b9ba4;
   --faint: #6b6b75; --hair: #27272d; --hover: rgba(255, 255, 255, .06); --press: rgba(255, 255, 255, .1);
   --violet: #a48bff; --pink: #ff6f9f; --red: #f87171; --ok: #4ade80; --amber: #eab308; --codebg: #151518;
@@ -136,8 +139,15 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .desktop.mac:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 12px 8px; }
 .brand-tools { display: flex; gap: 2px; }
-.logo { display: block; line-height: 0; }
-.logo img { height: 27px; width: auto; }
+.logo { display: inline-flex; align-items: center; gap: .55em; font-weight: 700; line-height: 1;
+        white-space: nowrap; }
+.logo img { display: block; width: 1.75em; height: 2em; object-fit: contain; }
+.brand-name { display: inline-block; position: relative; padding: .34em .83em .1em 0; white-space: nowrap;
+              font-weight: 850; line-height: 1; letter-spacing: -.035em; }
+.brand-local { position: absolute; right: 0; top: -.08em; transform: rotate(-14deg);
+               padding: .22em .3em; border: 1px solid var(--stamp-edge); border-radius: .18em;
+               color: var(--stamp-ink); background: var(--stamp-bg); font: 800 .56em/1 var(--mono);
+               letter-spacing: .07em; box-shadow: 0 1px 2px #0003; }
 #search.on { color: var(--ink); background: var(--press); }
 .find input { width: 100%; background: var(--raised); border: 1px solid var(--hair); padding: 5px 10px;
               font-size: 13px; border-radius: 8px; }
@@ -287,14 +297,20 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
           box-shadow: var(--shadow); z-index: 2; }
 
 /* ---- find in the conversation (the desktop app's ⌘F: Electron has none of its own) ---- */
-#findbar { position: absolute; top: 52px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 4px;
+#findbar { position: absolute; top: 52px; right: 16px; z-index: 5; width: 352px;
            padding: 4px 6px; background: var(--raised); border: 1px solid var(--hair);
            border-radius: 10px; box-shadow: var(--shadow); max-width: calc(100% - 32px); }
-#findbar[hidden] { display: none; }
-#findtext { width: 220px; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit;
+.find-row { display: flex; align-items: center; gap: 4px; }
+#findtext { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit;
             font-size: 13px; padding: 4px 6px; }
 #findcount { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 44px;
              text-align: right; }
+#find-saved { font-size: 12px; margin: 2px 0; }
+#find-saved-results { overflow: auto; max-height: min(320px, 40vh); border-top: 1px solid var(--hair);
+                      overflow-wrap: anywhere; padding: 8px 6px; }
+#find-saved-results ul { padding: 0; margin: 0; list-style: none; }
+#find-saved-results li + li { border-top: 1px solid var(--hair); margin-top: 6px; padding-top: 6px; }
+#find-saved-results small { display: block; color: var(--muted); }
 ::highlight(find) { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; }
 ::highlight(find-here) { background: var(--amber); color: #000; }
 
@@ -1110,12 +1126,13 @@ body.resizing { cursor: col-resize; user-select: none; }
   .act, .code-bar button, .file-more { min-height: 32px; min-width: 32px; }
 }
 
-/* the opening animation (splash.js): the page's background, light or dark, until the logo flies to the sidebar */
-#splash { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: var(--bg);
+/* Match the sidebar logo's proportions so the opening animation can land on it. */
+#splash { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center;
           -webkit-app-region: no-drag; }
-#splash svg { display: block; width: min(56vw, 600px); height: auto; overflow: visible; transform-origin: 0 0;
-              will-change: transform; }
-#splash .word { opacity: 0; }
+#splash::before { content: ""; position: absolute; inset: 0; background: var(--bg); }
+#splash.landing::before { opacity: 0; transition: opacity 460ms ease-out; }
+#splash .logo { position: relative; font-size: clamp(22px, 6vw, 68px); transform-origin: 0 0;
+                animation: brand-wipe 720ms var(--ease); }
 .splashing #side .logo { visibility: hidden; }
 
 /* ---- how it feels: one clock and one curve for everything that moves, so nothing appears or leaves abruptly ----
@@ -1742,16 +1759,30 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger { background: var(--r
 dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: color-mix(in srgb, var(--red) 86%,
   black); }
 
-/* The README lettering is outlined, so it stays identical offline on every platform. */
-.welcome-brand { width: min(300px, 70%); margin: 0 auto 22px; }
-.welcome-brand img { width: 100%; height: auto; }
-.welcome-tagline { width: min(390px, 90%); margin: 0 auto 12px; }
-.welcome-tagline img { display: block; width: 100%; height: auto; }
-/* welcome-motion.js: a drawing over the logo and the lettering while they are written, the images hidden under it */
-.welcome-brand, .welcome-tagline { position: relative; }
-.welcome-brand.writing > img, .welcome-tagline.writing > img { visibility: hidden; }
-.welcome-motion { position: absolute; left: 0; top: 0; width: 100%; height: auto; overflow: visible;
-                  pointer-events: none; }
+.welcome-brand { display: grid; justify-items: center; gap: 10px; margin: 0 auto 10px; }
+.welcome-brand img { display: block; height: clamp(80px, 20svh, 164px); width: auto; }
+.welcome-name { color: var(--ink); font-size: clamp(19px, 3.2vw, 27px); font-weight: 700; }
+.welcome-title.welcome-tagline { color: var(--brand-yellow); margin: 0 auto 12px; max-width: 95%;
+                                 font-size: clamp(13px, 2.1vw, 18px); letter-spacing: .065em; }
+@keyframes brand-stamp {
+  0% { opacity: 0; transform: translate(.2em, -.6em) rotate(-20deg) scale(1.5); }
+  65% { opacity: 1; transform: rotate(-12deg) scale(.93); }
+  100% { opacity: 1; transform: rotate(-14deg); }
+}
+@keyframes brand-wipe {
+  from { opacity: 0; mask-position: 100% 0; mask-image: linear-gradient(90deg, #000 34%, transparent 66%);
+         mask-size: 300% 100%; }
+  to { opacity: 1; mask-position: 0 0; mask-image: linear-gradient(90deg, #000 34%, transparent 66%);
+       mask-size: 300% 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-arriving .welcome-brand { animation: brand-wipe 720ms var(--ease) both; }
+  .welcome-arriving .welcome-tagline { animation: brand-wipe 570ms 280ms var(--ease) both; }
+  :is(#splash, .welcome-arriving) .brand-local { animation: brand-stamp 260ms 490ms var(--ease) both; }
+  .splashing .welcome-arriving :is(.welcome-brand, .brand-local, .welcome-tagline) {
+    animation-play-state: paused;
+  }
+}
 
 .turn.live > summary > .shimmer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

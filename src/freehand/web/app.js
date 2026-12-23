@@ -126,7 +126,7 @@ async function api(path, body) {
   }
   return readResponse(response);
 }
-const GONE = "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.";
+const GONE = "Freehand Local's server cannot be reached. Is `freehand web` still running? What you typed is kept.";
 const STALE = "This page is from a server that has since restarted. Open the address `freehand web` printed "
   + "(running it again prints it); what you typed is kept.";
 const at = (path) => `/api/sessions/${view.session}/${path}`;
@@ -1587,7 +1587,7 @@ function contextLine(what, note, cls = "") {
   return line;
 }
 
-// Whether the model works on this session: here, or in another Freehand process (the terminal, another window).
+// Whether the model works on this session: here, or in another Freehand Local process (the terminal, another window).
 const atWork = (state) => Boolean(state && (state.busy || state.elsewhere));
 
 const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edit"]);
@@ -1628,7 +1628,7 @@ function showEvent(ev) {
   switch (ev.type) {
     case "deleted":                                   // in another tab or window
       if (view.deleting === view.session) break;
-      toast("this session was deleted (moved to Freehand's trash folder)");
+      toast("this session was deleted (moved to Freehand Local's trash folder)");
       clearSession();
       loadOverview().catch(() => {});
       break;
@@ -1840,14 +1840,14 @@ function showEvent(ev) {
       add(el("div", "note")).append(filesChip(ev));
       if (!view.replaying) refreshChanged();
       break;
-    case "external": {                                // another Freehand process works on this session
+    case "external": {                                // another Freehand Local process works on this session
       if (view.replaying) break;
       const top = log.scrollTop, stick = nearBottom();
       drawHistory(ev.history, atWork(ev.state));
       setState(ev.state);
       if (!stick) { view.stuck = false; log.scrollTop = top; syncLatest(); }   // where the person was reading
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
-      if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
+      if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand Local window or terminal")) notice("");
       refreshChanged();
       loadOverview().catch(() => {});
       if (ev.done) {
@@ -1948,13 +1948,13 @@ function ended(id, title, body) {
     return;
   }
   if (desktop && desktop.notify) {                    // the app's own card (desktop/notice.js), in the page's look
-    desktop.notify(title || "Freehand", body, id, { ok: body === "The model is done.",
+    desktop.notify(title || "Freehand Local", body, id, { ok: body === "The model is done.",
       dark: getComputedStyle(document.documentElement).colorScheme === "dark", lang: document.documentElement.lang });
     return;
   }
   if (!window.Notification || Notification.permission !== "granted") return;
   try {
-    const note = new Notification(title || "Freehand", { body, tag: `freehand-${id}` });
+    const note = new Notification(title || "Freehand Local", { body, tag: `freehand-${id}` });
     note.onclick = () => {
       window.focus();
       if (desktop && desktop.focus) desktop.focus();
@@ -2612,7 +2612,7 @@ function drawTitle() {
   // the open session by its live state: its row is only as fresh as the last overview
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
   const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
-  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
+  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand Local` : "Freehand Local");
 }
 
 // The model and the effort of this session. Before there is one: those a session started here would get, or those
@@ -2775,7 +2775,7 @@ function hint() {
   const left = stopping ? "Stopping…"
     : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
-    : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
+    : view.state && view.state.elsewhere ? "Working in another Freehand Local window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   $("hint").replaceChildren(el("span", "", left));
 }
@@ -3239,7 +3239,7 @@ const renameSession = guard(async (id, title) => {
 
 const deleteSession = guard(async (id, title) => {
   const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
-    + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
+    + "Freehand Local's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
   if (!sure) return;
   view.deleting = id;                                 // its "deleted" event is this tab's own doing
   await api(`/api/sessions/${id}/delete`, {});
@@ -3259,19 +3259,18 @@ const NEEDS_MODEL = "Connect a model to send this. Your message stays here until
 // *still*: the same page drawn again in place (after Settings changed), not a new session arriving: it does not write
 // itself again
 function welcome(still = false) {
-  const box = el("div", "welcome");
+  const box = el("div", still || navigator.webdriver ? "welcome" : "welcome welcome-arriving");
   const brand = el("div", "welcome-brand");
-  for (const theme of ["light", "dark"]) {
-    const logo = el("img", `on-${theme}`);
-    logo.src = `logo-on-${theme}.svg`;
-    logo.alt = "Freehand";
-    brand.append(logo);
-  }
-  box.append(brand);
+  const logo = el("img");
+  logo.src = "snake-a100.svg";
+  logo.alt = "Rattlesnake coiled around an NVIDIA A100";
+  const name = document.querySelector("#side .brand-name").cloneNode(true);
+  name.classList.add("welcome-name");
+  brand.append(logo, name);
+  box.append(brand, el("h2", "welcome-title welcome-tagline", "DONT TREAD ON ME OR MY MODELS"));
   const ready = !view.overview || view.overview.ready;
   if (ready && $("notice").querySelector("[data-needs-model]")) notice("");   // connected: said and done
   if (!ready) {
-    box.append(el("h2", "welcome-title", "Welcome to Freehand"));
     // the services as Models offers them, each with its brand; one opens Models on adding it
     const setup = el("div", "setup");
     setup.append(el("p", "setup-lede", "Pick the service you have an account with to start."));
@@ -3295,17 +3294,10 @@ function welcome(still = false) {
       tile.addEventListener("click", () => connect(tab));
       tiles.append(tile);
     }
-    setup.append(tiles, el("p", "setup-note", "Freehand talks to the service directly, with your own account or key."));
+    setup.append(tiles, el("p", "setup-note", "Freehand Local talks to the service directly, with your own account or key."));
     box.append(setup);
     return box;
   }
-  const title = el("h2", "welcome-title welcome-tagline");
-  const lettering = el("img");
-  lettering.src = "welcome-tagline.svg";
-  lettering.alt = "Give the model a freehand!";
-  title.append(lettering);
-  box.append(title);
-  if (!still) window.freehandWelcomeMotion?.(box);
   if (view.overview) {                                // the next session's project, or its own persistent folder
     const where = el("button", "chip where");
     where.type = "button";
@@ -3504,6 +3496,7 @@ function putInInput(text) {
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
 function clearSession(loading = false) {
+  closeFind(false);
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
   keep("freehand.lastSession", "");
@@ -3545,6 +3538,7 @@ async function openSession(id, carry = false) {
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   if (view.session !== id) {
+    closeFind(false);
     closeDrawer();
     if (carry) {
       const from = draftKey();
@@ -3657,7 +3651,7 @@ async function createSession() {
     const folder = el("div", "trust-folder");
     folder.title = err.project;
     folder.append(icon("folder"), el("span", "", short(err.project)));
-    about.append(folder, el("p", "", "Either way, commands run with your permissions: Freehand has no sandbox. "
+    about.append(folder, el("p", "", "Either way, commands run with your permissions: Freehand Local has no sandbox. "
       + "Use a container for code you do not trust."));
     const trusted = await choose("Do you trust the files in this folder?", about, [
       { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
@@ -5381,18 +5375,18 @@ const showContext = guard(async () => {
 const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
               ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
               ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
-const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
+const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand Local" };
 // what each page is for, under its title: one line, in the person's terms
 const SETTINGS_HEADS = {
-  defaults: ["General", "How conversations behave, and when Freehand asks for your attention."],
+  defaults: ["General", "How conversations behave, and when Freehand Local asks for your attention."],
   appearance: ["Appearance", "Theme, type and spacing. The theme follows you to every window."],
   shortcuts: ["Shortcuts", "Keys for what you do most. Choose one and press the new keys."],
-  account: ["Models", "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs."],
+  account: ["Models", "The model new conversations use, and how Freehand Local reaches it. Open conversations keep theirs."],
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
-  workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
+  workspaces: ["Workspaces", "Folders Freehand Local made so a conversation could work apart from your checkout."],
   trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
   about: ["About", ""],
 };
@@ -5769,10 +5763,10 @@ async function openSettings(tab = null, adding = null) {
       about() {
         const hero = el("div", "about-hero");
         const mark = el("img");
-        mark.src = "favicon.svg";
+        mark.src = "snake-a100.svg";
         mark.alt = "";
         const words = el("div");
-        words.append(el("b", "", `Freehand ${data.version}`),
+        words.append(el("b", "", `Freehand Local ${data.version}`),
                      el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
         hero.append(mark, words);
         pane.append(hero, el("h3", "", "Where things are"));
@@ -6182,7 +6176,7 @@ const removeProject = guard(async (p) => {
   const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
   if (p.path !== view.cwd) await loadOverview();
   else if (next) await openFolder(next.path);
-  else { toast("this is the folder Freehand was opened in: it stays"); return; }
+  else { toast("this is the folder Freehand Local was opened in: it stays"); return; }
   toast("removed from the sidebar; its sessions are kept");
 });
 $("add-project").addEventListener("click", () => addProject());
@@ -6240,7 +6234,44 @@ document.addEventListener("keydown", (event) => {
 // ---- find in the conversation -------------------------------------------------------------------------------------
 // The desktop app has no find of its own; the browser's does not open folded work. Matches are marked with the CSS
 // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
-const finder = { ranges: [], at: -1 };
+const finder = { ranges: [], at: -1, savedRequest: 0 };
+function resetSavedMatches() {
+  finder.savedRequest++;
+  const button = $("find-saved");
+  button.hidden = !view.session;
+  button.disabled = !$("findtext").value.trim();
+  const result = $("find-saved-results");
+  result.replaceChildren();
+  result.hidden = true;
+}
+async function findSavedMatches() {
+  const q = $("findtext").value.trim().slice(0, 200);
+  if (!view.session || !q) return;
+  const request = ++finder.savedRequest;
+  const result = $("find-saved-results");
+  result.textContent = "Searching saved history…";
+  result.hidden = false;
+  $("find-saved").disabled = true;
+  try {
+    const { hits } = await api(at("history-search?q=" + encodeURIComponent(q)));
+    if (request !== finder.savedRequest) return;
+    if (!hits.length) {
+      result.textContent = "No saved matches.";
+      return;
+    }
+    const list = el("ul");
+    for (const hit of hits) {
+      const row = el("li");
+      row.append(hitLine(hit.text, q.toLowerCase(), 72), el("small", "", `${hit.file} · ${hit.location}`));
+      list.append(row);
+    }
+    result.replaceChildren(list);
+  } catch (err) {
+    if (request === finder.savedRequest) result.textContent = err.message;
+  } finally {
+    if (request === finder.savedRequest) $("find-saved").disabled = false;
+  }
+}
 function findMatches() {
   const q = $("findtext").value.toLowerCase();
   finder.ranges = [];
@@ -6296,17 +6327,20 @@ function stepMatch(by) {
 }
 function openFind() {
   $("findbar").hidden = false;
+  resetSavedMatches();
   $("findtext").focus();
   $("findtext").select();
   findMatches();
 }
-function closeFind() {
+function closeFind(refocus = true) {
   $("findbar").hidden = true;
+  resetSavedMatches();
   finder.ranges = [];
   if (window.CSS && CSS.highlights) { CSS.highlights.delete("find"); CSS.highlights.delete("find-here"); }
-  input.focus();
+  if (refocus) input.focus();
 }
-$("findtext").addEventListener("input", () => { finder.at = 0; findMatches(); });
+$("findtext").addEventListener("input", () => { finder.at = 0; resetSavedMatches(); findMatches(); });
+$("find-saved").addEventListener("click", findSavedMatches);
 $("findtext").addEventListener("keydown", (event) => {
   if (event.key === "Enter") { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeFind(); }

@@ -70,7 +70,7 @@ def test_desktop_packages_use_the_current_icons():
 
 
 def test_web_serves_the_same_brand_assets_that_ship_on_disk():
-    for name in ("favicon.svg", "logo-on-light.svg", "logo-on-dark.svg"):
+    for name in ("favicon.svg", "logo-on-light.svg", "logo-on-dark.svg", "snake-a100.svg"):
         data, content_type = server.STATIC["/" + name]
         assert content_type == "image/svg+xml"
         assert data == (ROOT / "src/freehand/web" / name).read_bytes()

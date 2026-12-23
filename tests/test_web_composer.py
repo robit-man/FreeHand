@@ -37,108 +37,42 @@ def test_busy_composer_explains_both_intents_and_the_transport_fallback(page):
     page.eval("setState(null)")
 
 
-def test_new_conversation_uses_readme_lettering_and_a_large_logo_in_default_dark(page):
+def test_new_conversation_uses_the_yellow_snake_and_tagline(page):
     assert page.eval("document.documentElement.dataset.theme") == "dark"
     page.eval("view.overview.ready = true; log.replaceChildren(welcome())")
-    page.wait_for("log.querySelector('.welcome-tagline img').complete")
-    assert page.eval("log.querySelector('.welcome-brand img.on-dark').getBoundingClientRect().width") >= 250
-    assert page.eval("log.querySelector('.welcome-tagline img').naturalWidth") > 0
-    assert "Your model. Your files." not in page.eval("log.textContent")
-    # The asset contains exactly the README's outline, not a platform-dependent approximation of its font.
-    box = page.eval("fetch('/welcome-tagline.svg').then(r=>r.text()).then(s=>{"
-                    "const holder=document.createElement('div'); holder.innerHTML=s; document.body.append(holder);"
-                    "const svg=holder.querySelector('svg'), b=svg.querySelector('path').getBBox();"
-                    "const v=svg.viewBox.baseVal;"
-                    "const fits=b.x>=v.x && b.y>=v.y && b.x+b.width<=v.x+v.width && b.y+b.height<=v.y+v.height;"
-                    "const result={fits,x:b.x,y:b.y,width:b.width,height:b.height}; holder.remove(); return result;})")
-    assert box["fits"], json.dumps(box)
+    page.wait_for("log.querySelector('.welcome-brand img').naturalWidth > 0")
+    assert page.eval("log.querySelector('.welcome-name').getAttribute('aria-label')") == "Freehand Local"
+    assert page.eval("log.querySelector('.welcome-name .brand-local').textContent") == "LOCAL"
+    assert page.eval("getComputedStyle(log.querySelector('.brand-local')).transform") != "none"
+    assert page.eval("log.querySelector('.welcome-tagline').textContent") == "DONT TREAD ON ME OR MY MODELS"
+    assert page.eval("getComputedStyle(log.querySelector('.welcome-tagline')).color") == "rgb(234, 185, 40)"
+    assert page.eval("""(() => {
+      const art = log.querySelector('.welcome-brand img'), c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(art, 0, 0, 64, 64);
+      const rgba = ctx.getImageData(0, 0, 64, 64).data;
+      return rgba[3] === 0 && rgba.some((v, i) => i % 4 === 3 && v === 255 &&
+        rgba[i - 3] === 234 && rgba[i - 2] === 185 && rgba[i - 1] === 40);
+    })()""")
     ui.review_screenshots(page, "welcome-composer")
 
 
-def test_a_new_session_page_writes_its_logo_then_brings_in_the_lettering_and_leaves_the_still_page(page):
-    # Frames are stepped by hand: the clock stands still until it is moved, and each frame runs at a chosen time.
+def test_a_new_session_reveals_the_snake_then_the_tagline_and_respects_reduced_motion(page):
     page.call("Emulation.setEmulatedMedia",
               {"features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]})
-    page.eval("Object.defineProperty(navigator, 'webdriver', {get: () => false}); window.clock_ = 0;"
-              "performance.now = () => clock_; window.frames_ = [];"
-              "window.requestAnimationFrame = cb => frames_.push(cb)")
-    step = "(t => { clock_ = t; const q = frames_; window.frames_ = []; q.forEach(f => f(t)); })"
-    page.eval("view.overview.ready = true; log.replaceChildren(welcome())")
-    page.wait_for("log.querySelectorAll('.welcome-motion').length === 2 && frames_.length > 0")
-    # the page's own images are kept, hidden under the drawing
-    assert page.eval("[...log.querySelectorAll('.welcome-brand img, .welcome-tagline img')]"
-                     ".every(i => getComputedStyle(i).visibility === 'hidden')")
-    assert page.eval("getComputedStyle(log.querySelector('.welcome-motion')).position") == "absolute"
-    # the mark is written as the opening animation writes it: the film's outline growing along its pen stroke, the
-    # lettering not yet there
-    page.eval(f"{step}(600)")
-    marks = "[...log.querySelectorAll('.welcome-brand .mark path')].map(p => p.getAttribute('d'))"
-    film = page.eval("fetch('/splash.svg').then(r => r.text()).then(s => s.match(/ d=\"([^\"]+)\"/)[1])")
-    growing = page.eval(marks)
-    assert len(set(growing)) == 1 and "A" in growing[0] and growing[0] != film
-    line = "log.querySelector('.welcome-tagline .welcome-motion > path')"
-    assert page.eval(f"{line}.style.opacity") == "0"
-    # drawn again while it plays (a project chosen, then loaded): the new page goes on from there, not blank again
-    page.eval("log.replaceChildren(welcome())")
-    page.wait_for("log.querySelectorAll('.welcome-motion').length === 2")
-    assert page.eval(marks) == growing
-    # written, the logo's own mark comes up over it while the logo steps aside: the drawing ends as the page's image
-    still = page.eval("fetch('/logo-on-light.svg').then(r => r.text())"
-                      ".then(s => s.match(/<path[^>]* d=\"([^\"]+)\"/)[1])")
-    page.eval(f"{step}(1600)")
-    assert page.eval(marks) == [film] * 10
-    over = "log.querySelector('.welcome-brand .mark-still')"
-    assert page.eval(f"[...{over}.querySelectorAll('path')].every(p => p.getAttribute('d') === {json.dumps(still)})")
-    assert 0 < float(page.eval(f"{over}.style.opacity")) < 1
-    # then the lettering comes in from the left behind a soft edge, as the name does
-    page.eval(f"{step}(2500)")
-    assert page.eval(f"{over}.style.opacity") == "1"
-    assert page.eval(f"{line}.getAttribute('mask')").startswith("url(#")
-    edge = "+log.querySelector('.welcome-tagline linearGradient[id$=wipe]').getAttribute('x2')"
-    middle = page.eval(edge)
-    view_box = page.eval("log.querySelector('.welcome-tagline .welcome-motion').viewBox.baseVal.x")
-    assert view_box < middle < view_box + 550 and 0 < float(page.eval(f"{line}.style.opacity")) <= 1
-    page.eval(f"{step}(3000)")
-    assert page.eval(edge) > middle
-    page.eval(f"{step}(3300)")
-    assert page.eval("log.querySelectorAll('.welcome-motion, .writing').length") == 0
-    assert page.eval("[...log.querySelectorAll('.welcome-tagline img')]"
-                     ".every(i => getComputedStyle(i).visibility === 'visible')")
-    # drawn again in place, after Settings changed, it stays still; so it does under the opening animation
+    page.eval("Object.defineProperty(navigator, 'webdriver', {get: () => false}); "
+              "log.replaceChildren(welcome())")
+    assert page.eval("getComputedStyle(log.querySelector('.welcome-brand')).animationName") == "brand-wipe"
+    assert page.eval("getComputedStyle(log.querySelector('.welcome-tagline')).animationDelay") == "0.28s"
+    assert page.eval("getComputedStyle(log.querySelector('.brand-local')).animationName") == "brand-stamp"
+    page.wait_for("getComputedStyle(log.querySelector('.welcome-tagline')).opacity === '1'")
     page.eval("log.replaceChildren(welcome(true))")
-    page.eval("document.documentElement.classList.add('splashing'); log.append(welcome());"
-              "document.documentElement.classList.remove('splashing')")
+    assert page.eval("getComputedStyle(log.querySelector('.welcome-brand')).animationName") == "none"
     page.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]})
-    page.eval("log.append(welcome())")
-    assert page.eval("log.querySelectorAll('.welcome-motion, .writing').length") == 0
+    page.eval("log.replaceChildren(welcome())")
+    assert page.eval("getComputedStyle(log.querySelector('.welcome-brand')).animationName") == "none"
     assert not page.exceptions
-
-
-def test_the_pen_reads_outlines_itself_as_the_browser_measures_them(page):
-    # The welcome page works its pens out from the path data, not point by point from the browser, which froze the
-    # page for most of a second before the drawing began; the points must lie on the same outline.
-    result = page.eval("""Promise.all(['/splash.svg', '/welcome-tagline.svg'].map(u => fetch(u).then(r => r.text())))
-      .then(([logo, hand]) => {
-        const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-        document.body.append(svg);
-        const outlines = [logo.match(/ d="([^"]+)"/)[1], ...hand.match(/ d="([^"]+)"/)[1].match(/M[^M]*/g)];
-        const worst = Math.max(...outlines.map(d => {        // each point against the browser's at the same length
-          const p = document.createElementNS(ns, 'path');
-          p.setAttribute('d', d);
-          svg.append(p);
-          const pts = freehandOutline(d, .5), L = p.getTotalLength();
-          return Math.max(...pts.map((q, i) => {
-            const r = p.getPointAtLength(i * L / pts.length);
-            return Math.hypot(r.x - q[0], r.y - q[1]);
-          }));
-        }));
-        const start = performance.now();
-        outlines.forEach(d => freehandOutline(d, .35));
-        svg.remove();
-        return {worst, ms: performance.now() - start, count: outlines.length};
-      })""")
-    assert result["count"] == 45 and result["worst"] < .5, result
-    assert result["ms"] < 200, result
 
 
 def test_a_steer_receipt_does_not_remove_an_earlier_queued_followup(page):

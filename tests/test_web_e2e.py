@@ -955,6 +955,15 @@ def test_web_e2e_find_in_the_conversation_opens_folded_work_and_the_sidebar_sear
         chrome_page.wait_for("document.getElementById('findcount').textContent === '1 of 2'")
         assert chrome_page.eval("CSS.highlights.get('find-here').size") == 1
         assert chrome_page.eval("[...document.querySelectorAll('#log details')].some((d) => d.open)")
+        saved = session.sessions_dir() / chrome_page.eval("view.session") / "log" / "outputs"
+        saved.mkdir(parents=True, exist_ok=True)
+        (saved / "t99_c1.txt").write_text("Full output only: archive-needle\n", encoding="utf-8")
+        chrome_page.eval("const field = $('findtext'); field.value = 'archive-needle'; "
+                         "field.dispatchEvent(new Event('input')); $('find-saved').click()")
+        chrome_page.wait_for("document.querySelector('#find-saved-results mark')?.textContent === 'archive-needle'")
+        assert "log/outputs/t99_c1.txt · line 1" in chrome_page.eval("$('find-saved-results').textContent")
+        assert chrome_page.eval("$('findcount').textContent") == "none"
+        chrome_page.eval("$('findtext').focus()")
         _press(chrome_page, "Escape", 27)
         assert chrome_page.eval("document.getElementById('findbar').hidden && document.activeElement.id") == "input"
         chrome_page.eval("search(true)")                  # ⌘K: words of the reply, not of the name
@@ -1099,21 +1108,21 @@ def test_web_e2e_the_opening_animation_is_on_the_chosen_theme(tmp_path, isolated
         chrome_page.call("Page.addScriptToEvaluateOnNewDocument", {
             "source": "Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false})"})
         chrome_page.eval("window.__beforeReload = 1; sessionStorage.clear(); location.reload()")
-        chrome_page.wait_for("!window.__beforeReload && Boolean(document.querySelector('#splash svg .word path'))")
+        chrome_page.wait_for("!window.__beforeReload && Boolean(document.querySelector('#splash .logo img'))")
         assert chrome_page.eval("document.documentElement.dataset.theme") == "dark"
-        splash = "getComputedStyle(document.getElementById('splash')).backgroundColor"
+        splash = "getComputedStyle(document.getElementById('splash'), '::before').backgroundColor"
         assert chrome_page.eval(splash) == "rgb(15, 15, 17)"
-        word = "document.querySelector('#splash .word path').getAttribute('fill')"
-        assert chrome_page.eval(word) == "rgb(245,245,242)"
+        word = "getComputedStyle(document.querySelector('#splash .logo')).color"
+        assert chrome_page.eval(word) == "rgb(237, 237, 239)"
         chrome_page.wait_for("!document.getElementById('splash')", timeout=10)
         # A page that came without the theme on it (an older service, a page kept from before): the theme the app then
         # puts on turns the name to its ink with the background, never dark ink on a dark background.
         session.save_setting("web_theme", "system")
         chrome_page.eval("window.__beforeReload = 1; sessionStorage.clear(); location.reload()")
-        chrome_page.wait_for("!window.__beforeReload && Boolean(document.querySelector('#splash svg .word path'))")
-        chrome_page.wait_for(f"typeof view !== 'undefined' && view.overview && {word} === 'rgb(11,11,12)'")
+        chrome_page.wait_for("!window.__beforeReload && Boolean(document.querySelector('#splash .logo img'))")
+        chrome_page.wait_for(f"typeof view !== 'undefined' && view.overview && {word} === 'rgb(24, 24, 27)'")
         chrome_page.eval("applyTheme('dark')")                 # as the settings, read once the page is up, say
-        chrome_page.wait_for(f"{word} === 'rgb(245,245,242)'")
+        chrome_page.wait_for(f"{word} === 'rgb(237, 237, 239)'")
         assert chrome_page.eval(splash) == "rgb(15, 15, 17)"
         chrome_page.wait_for("!document.getElementById('splash')", timeout=10)
         assert not chrome_page.exceptions
@@ -1133,18 +1142,17 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         chrome_page.call("Page.addScriptToEvaluateOnNewDocument", {
             "source": "Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false})"})
         chrome_page.eval("window.__beforeReload = 1; sessionStorage.clear(); location.reload()")
-        chrome_page.wait_for("!window.__beforeReload && Boolean(document.querySelector('#splash svg .mark path'))")
+        chrome_page.wait_for("!window.__beforeReload && Boolean(document.querySelector('#splash .logo img'))")
         assert chrome_page.eval("document.documentElement.classList.contains('splashing') && "
                                 "getComputedStyle(document.querySelector('#side .logo')).visibility === 'hidden'")
-        # half way through it is being written: the mark is a growing stroke, not the finished outline
-        chrome_page.wait_for("(() => { const p = document.querySelector('#splash .mark path'); "
-                             "return p && p.getAttribute('d').includes('A'); })()", timeout=5)
+        assert chrome_page.eval("getComputedStyle(document.querySelector('#splash .logo')).animationName") == \
+            "brand-wipe"
         # the flight: at its last frame the logo lies exactly over the sidebar's, which then takes its place
         chrome_page.eval("""(() => {
           const overlay = document.getElementById('splash'), remove = overlay.remove.bind(overlay);
           overlay.remove = () => {
-            const img = [...document.querySelectorAll('#side .logo img')].find(i => i.offsetWidth);
-            const a = overlay.querySelector('svg').getBoundingClientRect(), b = img.getBoundingClientRect();
+            const target = document.querySelector('#side .logo');
+            const a = overlay.querySelector('.logo').getBoundingClientRect(), b = target.getBoundingClientRect();
             window.landed = [a.left - b.left, a.top - b.top, a.width - b.width, a.height - b.height];
             remove();
           };

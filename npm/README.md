@@ -1,6 +1,6 @@
 # freehand-local
 
-Freehand is a coding agent CLI for Linux and macOS. This package bundles the Python application and uses uv to
+Freehand Local is a coding agent for Linux and macOS. This package bundles the Python application and uses uv to
 run it. Missing uv, Python 3.12, and Python package dependencies are installed automatically on first launch.
 
 Install with Node.js 18 or later and npm. For the default Ollama provider, start Ollama with a model installed.
@@ -34,6 +34,12 @@ server with n-gram speculative decoding. If acceleration is unavailable, Freehan
 Set `FREEHAND_LOCAL_INFERENCE=ollama` to select regular Ollama explicitly. The broker is part of
 [robit-man/ollama-unify](https://github.com/robit-man/ollama-unify).
 [Local acceleration settings](https://github.com/robit-man/FreeHand/blob/main/docs/config.md#local-inference-acceleration)
+
+## Browser and saved history
+
+Run `freehand web` to open Freehand Local in your browser. Use **Ctrl/Cmd+F → Search saved history** in a conversation
+to find data in compacted turns and full command output. From the terminal, use
+`freehand sessions search SESSION_ID "search text"`.
 
 ## Connect your workflow
 

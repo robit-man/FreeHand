@@ -214,7 +214,7 @@ def test_only_the_page_that_holds_the_token_is_answered(client):
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
     with opener.open(f"{client.base}/?token={client.hub.token}", timeout=20) as page:   # what `freehand web` opens
         html = page.read().decode()
-        assert "<title>Freehand</title>" in html
+        assert "<title>Freehand Local</title>" in html
         assert "default-src 'self'" in page.headers["Content-Security-Policy"]
         assert "Set-Cookie" not in page.headers
     with pytest.raises(urllib.error.HTTPError) as refused:
@@ -367,8 +367,8 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
         with opener.open(started["url"], timeout=20) as page:
             html = page.read().decode()
-        assert "<title>Freehand</title>" in html
-        for name in ("app.js", "app.css", "favicon.svg", "logo-on-light.svg", "logo-on-dark.svg"):
+        assert "<title>Freehand Local</title>" in html
+        for name in ("app.js", "app.css", "snake-a100.svg"):
             assert name in html
             with opener.open(started["url"].split("/?")[0] + "/" + name, timeout=20) as asset:   # each one is served
                 assert asset.status == 200 and asset.read()
@@ -658,11 +658,11 @@ def test_the_page_comes_in_the_chosen_theme_before_any_script_runs(client):
 
 def test_every_file_of_the_page_is_served_and_the_page_names_them(client):
     page = client.raw("/")[1].decode()
-    for name in ("app.css", "app.js", "md.js", "timeline.js", "favicon.svg", "logo-on-light.svg", "logo-on-dark.svg"):
+    for name in ("app.css", "app.js", "md.js", "timeline.js", "snake-a100.svg"):
         assert name in page
     for name, kind in (("md.js", "text/javascript; charset=utf-8"), ("timeline.js", "text/javascript; charset=utf-8"),
                        ("app.css", "text/css; charset=utf-8"),
-                       ("logo-on-dark.svg", "image/svg+xml")):
+                       ("snake-a100.svg", "image/svg+xml")):
         headers, body = client.raw("/" + name)
         assert headers["Content-Type"] == kind and len(body) > 1000
     # Styles may use embedded images or same-document SVG gradients, never external resources.
@@ -1044,6 +1044,19 @@ def test_a_model_and_effort_chosen_while_the_model_works_are_set_when_the_turn_e
         claude.close()
     assert len(gpt.requests) == 2 and claude.requests[0]["model"] == "claude-opus-5-5"
     assert "GPT done." in json.dumps(claude.requests[0]["messages"])
+
+
+def test_saved_history_search_requires_auth_and_stays_in_the_requested_session(tmp_path, client):
+    searched, other = (session.create(tmp_path, interactive=True) for _ in range(2))
+    for directory, command in ((searched, "found"), (other, "excluded")):
+        output = directory / "log" / "outputs"
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "t1_c1.txt").write_text(f"archived {command} <b>literal</b>\n", encoding="utf-8")
+    path = f"/api/sessions/{searched.name}/history-search"
+    assert client.request(path + "?q=ARCHIVED", token=False)[0] == 403
+    assert client.request(path + "?q=%20") == (200, {"hits": []})
+    assert client.request(path + "?q=ARCHIVED") == (200, {"hits": [
+        {"file": "log/outputs/t1_c1.txt", "location": "line 1", "text": "archived found <b>literal</b>"}]})
 
 
 def test_the_sidebar_search_finds_words_in_a_conversation_not_only_in_names(tmp_path):

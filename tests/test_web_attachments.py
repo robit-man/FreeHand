@@ -132,12 +132,12 @@ def test_cards_and_brand_copy_survive_reload_and_fit_small_windows(attachments):
     page.wait_for("typeof view !== 'undefined' && view.files.length === 2 && "
                   "Boolean(document.querySelector('.file-card-preview')?.naturalWidth)")
     assert page.eval("input.value") == ""
-    page.wait_for("Boolean(document.querySelector('.welcome-tagline img')?.naturalWidth)")
-    assert page.eval("document.querySelector('.welcome-title img').alt") == "Give the model a freehand!"
+    page.wait_for("Boolean(document.querySelector('.welcome-brand img')?.naturalWidth)")
+    assert page.eval("document.querySelector('.welcome-tagline').textContent") == "DONT TREAD ON ME OR MY MODELS"
     for language in ("en", "zh"):
         page.eval(f"freehandLanguage({json.dumps(language)})")
         if language == "zh":
-            assert page.eval("document.querySelector('.welcome-title img').alt") == "Give the model a freehand!"
+            assert page.eval("document.querySelector('.welcome-tagline').textContent") == "DONT TREAD ON ME OR MY MODELS"
             assert "本地文件" in page.eval("document.querySelector('.file-card-meta').textContent")
         for width, height in [(1440, 900), (390, 844), (320, 620)]:
             page.set_viewport(width, height)

@@ -89,7 +89,8 @@ The same HTTP stream carries progress from a remote server.
 
 ## Browser and desktop
 
-Run `freehand web` to open the browser interface. It includes files, changes, a terminal, and model settings.
+Run `freehand web` to open the Freehand Local browser interface. It includes files, changes, a terminal, and model
+settings. In a conversation, **Ctrl/Cmd+F → Search saved history** also finds archived turns and full command output.
 In Settings, you can configure new connections and change the one used for new conversations.
 [Web UI](docs/web-ui.md) · [Workbench](docs/workbench.md)
 

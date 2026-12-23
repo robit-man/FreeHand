@@ -74,6 +74,8 @@ add model tools, change messages, or introduce automatic agent workflows.
 - **Cmd/Ctrl-K**, or **Search** in the sidebar, searches sessions, projects and existing interface actions.
   Use Up/Down and Enter to choose, Escape to close. Search includes conversation contents using the existing search
   API. The **Filter sessions** action opens the sidebar filter.
+- **Cmd/Ctrl-F** finds text in the open conversation. Choose **Search saved history** to include compacted turns and
+  full command output, with the source file and location shown beside each excerpt.
 - **Back to latest** resumes following the conversation. **New content** means content arrived while you were
   reading above the bottom, not a count of streaming tokens.
 - Drag the separator beside Sessions or Details to resize it. Focus a separator and use Left/Right for 20-pixel

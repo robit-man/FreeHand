@@ -962,6 +962,11 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"state": c.state(), "history": history(c.dir),
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "history-search":
+            directory = hub.controller(parts[2]).dir
+            q = query.get("q", "").strip()[:200]
+            self.json({"hits": [{"file": path.relative_to(directory).as_posix(), "location": location, "text": text}
+                                for path, location, text in export.search(directory, q, 32)] if q else []})
         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
             if not PICTURE.fullmatch(parts[4]):
                 raise ApiError(404, "No such image.")
