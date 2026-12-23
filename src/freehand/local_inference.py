@@ -521,18 +521,39 @@ def direct_contexts(weights_mib: int, per_token: float, requested: int, trained:
     return [tokens for tokens in candidates if tokens == minimum or tokens * per_token <= budget * MIB]
 
 
+def direct_batch_size(weights_mib: int, kv_mib: float | None, ram_available: int,
+                      devices: dict[str, int], unified: dict[str, bool]) -> int:
+    if kv_mib is None:
+        return 64
+    dedicated = [max(0, free - DIRECT_GPU_RESERVE) for device, free in devices.items() if not unified[device]]
+    shared = max((free - DIRECT_GPU_RESERVE for device, free in devices.items() if unified[device]), default=0)
+    shared = max(0, min(shared, ram_available - DIRECT_RAM_RESERVE))
+    # Use accelerator memory for the compute estimate. CPU-backed weights are left to llama.cpp's fit.
+    slack = min(max(dedicated + [shared]), sum(dedicated) + shared - weights_mib - kv_mib)
+    for margin, batch in ((16384, 512), (8192, 256), (4096, 128)):
+        if slack >= margin:
+            return batch
+    return 64
+
+
 def launch_args(binary: str, help_text: str, files: list[Path], model: str, context: int, port: int,
                 scope: list[str], projector_type: str = "", *, direct_cache: str = "",
-                cpu_projector: bool = False) -> list[str]:
+                direct_batch: int = 64, cpu_projector: bool = False) -> list[str]:
     # The broker exposes the reserved UUIDs as local CUDA device ordinals.
     devices = ",".join(scope if direct_cache else [f"CUDA{i}" for i in range(len(scope))])
-    batch, ubatch = ("64", "64") if direct_cache else ("4096", "1024")
+    batch, ubatch = (direct_batch, direct_batch) if direct_cache else (4096, 1024)
+    # The verifier adds the sampled token to the same batch as the draft.
+    draft_max = min(64, batch - 1, ubatch - 1, (context - 1) if context else 64)
+    if draft_max < 1 or (draft_max < 48 and "--spec-ngram-mod-n-min" not in help_text):
+        raise Unavailable("the requested context or batch is too small for speculative decoding")
     cache = direct_cache or "q8_0"
     args = [binary, "-m", str(files[0]), "--alias", model, "--device", devices,
             "-ngl", "auto" if direct_cache else "all", "--split-mode", "layer",
-            "--fit", "on", "-fa", "on", "-c", str(context), "-np", "1", "-b", batch, "-ub", ubatch,
-            "-ctk", cache, "-ctv", cache, "--spec-type", "ngram-mod", "--spec-ngram-mod-n-max", "64",
+            "--fit", "on", "-fa", "on", "-c", str(context), "-np", "1", "-b", str(batch), "-ub", str(ubatch),
+            "-ctk", cache, "-ctv", cache, "--spec-type", "ngram-mod", "--spec-ngram-mod-n-max", str(draft_max),
             "--jinja", "--metrics", "--slots", "--no-context-shift", "--host", "127.0.0.1", "--port", str(port)]
+    if draft_max < 48:
+        args.extend(["--spec-ngram-mod-n-min", str(draft_max)])
     if direct_cache:
         margins = [DIRECT_GPU_RESERVE] * len(scope)
         if len(files) == 2 and not cpu_projector:
@@ -684,20 +705,27 @@ def launch_direct(agent: Any, binary: str, help_text: str, files: list[Path], mo
     devices = cuda_devices(binary, env)
     contexts = direct_contexts(weights_mib, per_token, requested, trained, ram, devices, unified)
     projector_mib = math.ceil(files[1].stat().st_size / MIB) if len(files) == 2 else 0
+    batch_ceiling = None
     while contexts:
-        context = contexts.pop(0)
+        context = contexts[0]
         agent._check_cancel()
         scope = sorted((device for device, free in devices.items() if free > DIRECT_GPU_RESERVE),
                        key=devices.get, reverse=True)
         cpu_projector = (projector_mib > 0 and devices[scope[0]] < DIRECT_GPU_RESERVE + projector_mib + 1536
                          and "--no-mmproj-offload" in help_text)
+        kv_mib = context * per_token / MIB if per_token else None
+        batch = direct_batch_size(weights_mib, kv_mib, ram[1], devices, unified)
+        if batch_ceiling is not None:
+            batch = min(batch, batch_ceiling)
         port = loopback_port()
         args = launch_args(binary, help_text, files, model, context, port, scope,
-                           info.get("clip.projector_type", ""), direct_cache=cache, cpu_projector=cpu_projector)
+                           info.get("clip.projector_type", ""), direct_cache=cache, direct_batch=batch,
+                           cpu_projector=cpu_projector)
         vram = sum(devices[device] for device in scope if not unified[device])
         shared = ", plus shared GPU memory" if any(unified[device] for device in scope) else ""
         report(agent, f"Trying direct llama.cpp with {context:,} context tokens "
-                      f"({ram[1]:,} MiB available system RAM, {vram:,} MiB free dedicated VRAM{shared}).")
+                      f"({ram[1]:,} MiB available system RAM, {vram:,} MiB free dedicated VRAM{shared}, "
+                      f"batch {batch}).")
         process = start_server(agent, args, env)
         ready = False
         try:
@@ -707,9 +735,14 @@ def launch_direct(agent: Any, binary: str, help_text: str, files: list[Path], mo
             ready = True
             return process, port, props
         except StartupFailed as exc:
+            if batch > 64:
+                batch_ceiling = batch // 2
+            else:
+                contexts.pop(0)
             if not contexts:
                 raise
-            report(agent, f"Direct llama.cpp startup at {context:,} context tokens failed ({exc}).", warning=True)
+            report(agent, f"Direct llama.cpp startup at {context:,} context tokens with batch {batch} failed ({exc}).",
+                   warning=True)
         finally:
             if not ready:
                 close(process)

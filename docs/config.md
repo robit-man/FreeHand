@@ -72,9 +72,10 @@ runs on the CPU in this mode. Exclusive scopes are available for larger models a
 
 Direct CUDA acceleration checks currently available system RAM and the free memory of visible CUDA devices.
 An integrated device shares the system memory budget. Freehand uses mmap and lazy loading where supported,
-fits CPU/GPU placement with llama.cpp, reserves extra device memory for vision, and uses 64-token batches.
-It estimates a starting context from the weight size and available cache budget, then tries smaller contexts
-if the server fails to start. Freehand uses the live slot's context for the turn and defaults to reserving
+fits CPU/GPU placement with llama.cpp, and reserves extra device memory for vision. It starts with a batch of 64
+tokens on tight systems and can use larger batches when accelerator memory allows. The draft limit leaves room
+for the sampled token in each batch. If startup fails, Freehand tries smaller batches before reducing context.
+Freehand uses the live slot's context for the turn and defaults to reserving
 up to 8,192 tokens for output. It can request that Ollama release the selected model through its normal unload
 API, which lets outstanding requests finish. A different resident Ollama model keeps its runner.
 

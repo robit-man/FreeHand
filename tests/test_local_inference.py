@@ -195,6 +195,20 @@ def test_direct_context_fit_does_not_add_shared_gpu_memory_to_host_ram():
     assert constrained[-1] == 4096
 
 
+def test_direct_batch_scales_with_compute_headroom():
+    weights, kv = 8000, 2000
+    assert fast.direct_batch_size(weights, kv, 24000, {"CUDA0": 15000}, {"CUDA0": False}) == 64
+    assert fast.direct_batch_size(weights, kv, 24000, {"CUDA0": 32000}, {"CUDA0": False}) == 512
+    assert fast.direct_batch_size(weights, kv, 12000, {"CUDA0": 32000}, {"CUDA0": True}) == 64
+    assert fast.direct_batch_size(weights, None, 24000, {"CUDA0": 32000}, {"CUDA0": False}) == 64
+
+
+def test_draft_fits_a_small_context_and_batch(tmp_path):
+    args = fast.launch_args("llama-server", "--spec-ngram-mod-n-min", [tmp_path / "weights"],
+                            "model", 32, 9999, ["CUDA0"], direct_cache="f16", direct_batch=16)
+    assert fast.argument(args, "--spec-ngram-mod-n-min") == fast.argument(args, "--spec-ngram-mod-n-max") == "15"
+
+
 def test_host_memory_includes_parent_cgroup_limit_and_reclaimable_file_cache(tmp_path, monkeypatch):
     files = {
         "/proc/meminfo": "MemTotal: 33554432 kB\nMemAvailable: 25165824 kB\n",
@@ -219,7 +233,9 @@ def test_without_broker_direct_launch_rechecks_memory_and_retries(launch, monkey
     with projector.open("wb") as file:
         file.truncate(1700 * fast.MIB)
     monkeypatch.setattr(fast.sys, "platform", "linux")
-    monkeypatch.setattr(fast, "model_files", lambda model: ([weights, projector], {}))
+    info = {"general.architecture": "any", "any.block_count": 4, "any.attention.head_count_kv": 2,
+            "any.attention.key_length": 128, "any.attention.value_length": 128}
+    monkeypatch.setattr(fast, "model_files", lambda model: ([weights, projector], info))
     monkeypatch.setattr(fast, "server_help", lambda binary: "--fit-target --load-mode --lazy-mode --cache-ram")
 
     def missing():
@@ -237,26 +253,27 @@ def test_without_broker_direct_launch_rechecks_memory_and_retries(launch, monkey
     monkeypatch.setattr(fast, "retire_direct_copy", lambda *_: None)
 
     def ready(agent, process, port, model, info):
-        if len(commands) == 1:
+        if len(commands) <= 3:
             raise fast.StartupFailed("mocked fit failure")
         return {"model_path": str(weights), "model_alias": model, "default_generation_settings": {"n_ctx": 32768}}
 
     monkeypatch.setattr(fast, "wait_for_server", ready)
     with fast.accelerated(agent):
-        first, second = commands
-        assert first[0] == second[0] == "/test/llama-server"
-        assert fast.argument(first, "-c") == "65536"
-        assert fast.argument(second, "-c") == "32768"
-        assert fast.argument(second, "-ngl") == "auto"
-        assert fast.argument(second, "--fit-target") == str(fast.DIRECT_GPU_RESERVE + 1700 + 512)
-        assert fast.argument(second, "-b") == fast.argument(second, "-ub") == "64"
-        assert fast.argument(second, "--lazy-mode") == "on"
-        assert fast.argument(second, "-ctk") == "f16"
+        assert all(command[0] == "/test/llama-server" for command in commands)
+        assert [fast.argument(command, "-c") for command in commands] == ["65536", "65536", "65536", "32768"]
+        assert [fast.argument(command, "-b") for command in commands] == ["256", "128", "64", "64"]
+        final = commands[-1]
+        assert fast.argument(final, "-ngl") == "auto"
+        assert fast.argument(final, "--fit-target") == str(fast.DIRECT_GPU_RESERVE + 1700 + 512)
+        assert fast.argument(final, "-ub") == "64"
+        assert [fast.argument(command, "--spec-ngram-mod-n-max") for command in commands] == ["64", "64", "63", "63"]
+        assert fast.argument(final, "--lazy-mode") == "on"
+        assert fast.argument(final, "-ctk") == "f16"
         assert agent.cfg["context_window"] == 32768
         assert agent.cfg["max_output_tokens"] == 8192
-        assert stopped == [proc]
+        assert stopped == [proc] * 3
     assert agent.cfg is original
-    assert stopped == [proc, proc]
+    assert stopped == [proc] * 4
 
 
 def test_broker_failure_does_not_start_a_direct_server(launch, monkeypatch):
