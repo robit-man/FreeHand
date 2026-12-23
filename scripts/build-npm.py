@@ -33,14 +33,17 @@ def main() -> None:
             raise RuntimeError("The pinned Neural Commits source revision differs.")
         subprocess.run(["uv", "build", "--wheel", "--out-dir", str(package)], cwd=dependency, check=True)
         adapter, = package.glob("neural_commits_bridge-*.whl")
+        subprocess.run(["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--format", "requirements-txt",
+                        "--output-file", str(package / "requirements.txt"), "--quiet"], cwd=root, check=True)
         manifest = {"name": "freehand-local", "version": wheel.name.split("-")[1], "license": "MIT",
                     "description": "Freehand coding agent with Ollama as the default",
                     "bin": {"freehand": "freehand"}, "os": ["darwin", "linux"],
+                    "scripts": {"postinstall": "node runtime.js install"},
                     "engines": {"node": ">=18"}, "dependencies": {"tar": "7.5.24"},
-                    "files": ["freehand", "provision-uv.js", wheel.name, adapter.name, README_HEADER,
-                              "THIRD_PARTY_NOTICES.md"]}
+                    "files": ["freehand", "runtime.js", "provision-uv.js", "requirements.txt", wheel.name,
+                              adapter.name, README_HEADER, "THIRD_PARTY_NOTICES.md"]}
         (package / "package.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        for filename in ("freehand", "provision-uv.js", "README.md"):
+        for filename in ("freehand", "runtime.js", "provision-uv.js", "README.md"):
             shutil.copy2(root / "npm" / filename, package / filename)
         for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
             shutil.copy2(root / filename, package / filename)

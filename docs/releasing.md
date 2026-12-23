@@ -111,9 +111,10 @@ tarball path also leaves the working directory's config in effect. Run the ident
 temporary directory outside the checkout.
 [npm configuration files](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/)
 
-The tarball bundles the Neural Commits wheel from the tag and commit pinned in `scripts/build-npm.py`.
-In the clean-install check, use an isolated home and a PATH without uv or Python. Run `freehand --version`
-and `freehand memory status` to confirm uv, Python and the in-process adapter are provisioned from the npm package.
+The tarball bundles the Neural Commits wheel from the tag and commit pinned in `scripts/build-npm.py` and the
+runtime requirements exported from `uv.lock`. npm's postinstall prepares Python and installs the bundled wheels.
+In the clean-install check, use an isolated home and a PATH without uv or Python. After installation, disable
+network access and run `freehand --version` and `freehand memory status` from a fresh home to verify offline startup.
 
 From the root of the verified checkout, set the release version and expected npm account below. Supply the token as
 the exported `FREEHAND_NPM_PUBLISH_TOKEN` environment variable through your credential mechanism. The temporary

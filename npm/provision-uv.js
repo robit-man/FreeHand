@@ -106,7 +106,7 @@ async function install(target, directory) {
             fs.chmodSync(uvx, 0o755);
             fs.renameSync(uvx, path.join(directory, "uvx"));
         }
-        // Atomic replacement also permits simultaneous first launches without a partial executable.
+        // Atomic replacement also permits simultaneous installs without a partial executable.
         fs.renameSync(staged, uv);
         return uv;
     } finally {
@@ -114,7 +114,7 @@ async function install(target, directory) {
     }
 }
 
-async function main() {
+async function provision() {
     const glibc = process.platform === "linux" && process.report.getReport().header.glibcVersionRuntime;
     const targets = candidates(process.platform, process.arch, glibc, process.config.variables.arm_version,
         os.endianness());
@@ -126,8 +126,7 @@ async function main() {
     const failures = [];
     for (const target of targets) {
         try {
-            console.log(await install(target, path.join(root, target)));
-            return;
+            return await install(target, path.join(root, target));
         } catch (error) {
             failures.push(target + ": " + error.message);
         }
@@ -136,10 +135,10 @@ async function main() {
 }
 
 if (require.main === module) {
-    main().catch(error => {
+    provision().then(console.log).catch(error => {
         console.error("Freehand could not automatically install uv: " + error.message);
         process.exitCode = 1;
     });
 }
 
-module.exports = { candidates };
+module.exports = { candidates, provision };

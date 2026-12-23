@@ -5,8 +5,8 @@
        alt="Freehand Local. DONT TREAD ON ME OR MY MODELS.">
 </p>
 
-Freehand Local is a coding agent for Linux and macOS. This package bundles the Python application and uses uv to
-run it. Missing uv, Python 3.12, and Python package dependencies are installed automatically on first launch.
+Freehand Local is a coding agent for Linux and macOS. The npm install prepares Python 3.12 and its dependencies.
+Freehand can then start offline, including its first launch. Keep npm lifecycle scripts enabled when installing.
 
 Install with Node.js 18 or later and npm. For the default Ollama provider, start Ollama with a model installed.
 [Install Ollama](https://ollama.com/)

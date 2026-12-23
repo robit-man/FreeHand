@@ -20,27 +20,5 @@ case "$package_dir" in
         ;;
 esac
 
-# Global npm installs can be owned by root; runtime dependencies belong to the invoking user.
-uv_path=$(command -v uv || true)
-if [ -z "$uv_path" ] || ! "$uv_path" tool run --help 2>/dev/null | grep -q -- "--isolated"; then
-    uv_path=$(node "$package_dir/provision-uv.js")
-    PATH="$(dirname "$uv_path"):$PATH"
-    export PATH
-fi
-
-for wheel in "$package_dir"/freehand_ai-*.whl; do
-    if [ -f "$wheel" ]; then
-        for adapter in "$package_dir"/neural_commits_bridge-*.whl; do
-            if [ -f "$adapter" ]; then
-                # Resolve the two pinned wheels together on the first launch.
-                # uv prepends its isolated interpreter to PATH. Commands should see the caller's environment.
-                FREEHAND_OPERATOR_PATH="$PATH" FREEHAND_NPM_INSTALL=1 exec "$uv_path" tool run --isolated --python 3.12 \
-                    --from "$wheel" --with "$adapter" python -m freehand "$@"
-            fi
-        done
-        echo 'The bundled memory adapter is missing. Reinstall freehand-local.' >&2
-        exit 1
-    fi
-done
-echo 'The Freehand wheel is missing. Reinstall freehand-local.' >&2
-exit 1
+python=$(node "$package_dir/runtime.js" launch)
+FREEHAND_OPERATOR_PATH="$PATH" FREEHAND_NPM_INSTALL=1 exec "$python" -I -m freehand "$@"

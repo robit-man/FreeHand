@@ -13,8 +13,8 @@ cd your/project
 freehand
 ```
 
-Use macOS, Linux, or WSL2 with Node.js 18 or later and npm. Freehand automatically installs missing uv and Python
-dependencies on first launch. Start Ollama with at least one model installed.
+Use macOS, Linux, or WSL2 with Node.js 18 or later and npm. The npm install prepares Python and its dependencies.
+After installation, Freehand can start offline, including its first launch. Start Ollama with a model installed.
 Run `ollama list` to see installed models or `ollama pull MODEL` to add one. For coding tasks, choose a model
 that supports tools.
 [Install Ollama](https://ollama.com/download) · [Ollama models](https://ollama.com/search?c=tools)
@@ -44,9 +44,9 @@ interrupt a turn, resume a session, or open the same conversation in a browser.
 
 ## Install
 
-The `freehand-local` npm package includes the Freehand Python wheel. On first launch, it provisions uv if needed
-and uv prepares its Python 3.12 environment. Sessions check npm once a day and install a newer release for the next launch
-(`"auto_update": false` in `config.json` turns that off); `/update` or `freehand update` installs one now. Native Windows support is coming soon.
+The `freehand-local` npm package includes the Freehand and Neural Commits wheels. Keep npm lifecycle scripts enabled
+so installation can prepare the Python 3.12 runtime. Sessions check npm in the background for updates.
+Use `/update` or `freehand update` to install one immediately.
 
 To install from this checkout, run `uv tool install --reinstall .` in the repository root.
 
