@@ -852,6 +852,20 @@ class Chat:
         if not keep_reasoning:
             for k in ("reasoning_content", "reasoning", "reasoning_details"):
                 msg.pop(k, None)
+        if resp.get("_discard_partial_tool_calls") and "tool_calls" in msg:
+            # The call trace keeps the partial response. Only complete calls belong in the live history.
+            complete = []
+            for call in msg.pop("tool_calls") or []:
+                function = call.get("function") or {}
+                raw = function.get("arguments")
+                try:
+                    arguments = json.loads(raw) if isinstance(raw, str) else raw
+                except ValueError:
+                    continue
+                if isinstance(arguments, dict) and function.get("name") and call.get("id"):
+                    complete.append(call)
+            if complete:
+                msg["tool_calls"] = complete
         calls = [{"call_id": c.get("id"), "name": (c.get("function") or {}).get("name"),
                   "arguments": (c.get("function") or {}).get("arguments") or "{}"} for c in msg.get("tool_calls") or []]
         return [msg], calls, _text(msg.get("content"))

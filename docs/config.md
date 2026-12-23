@@ -329,10 +329,10 @@ object to `~/.freehand/config.json` for new sessions:
 
 When a context window is known, the effective threshold is the smaller of `threshold_tokens` and
 `context_window - reserve_tokens`. Without a known window, set an explicit threshold. The check runs before
-ordinary model requests; it triggers when context **exceeds** the threshold, not at a fixed percentage. The last
-successful request's token usage plus estimates for subsequent messages is preferred; after edits or a model
-switch, Freehand falls back to approximate character-based counting. This is not a precise tokenizer or a
-hard upper bound, especially for images and non-English text. Use enough headroom for your workload.
+ordinary model requests, when context exceeds the threshold. With accelerated llama.cpp, Freehand counts
+formatted text requests with the live tokenizer and reserves room for generation. Where token counting is
+unavailable, Freehand uses recent request usage and estimates for new messages. Image budgets are approximate.
+Freehand can retain a shorter recent history when necessary to leave room for a summary and the next reply.
 
 The current model and provider generate a structured summary of older messages, updating any previous summary.
 Recent messages retain their native API representation, including reasoning signatures. Tool calls stay with
@@ -353,6 +353,12 @@ to its first 2,000 characters. File paths and operations are retained through th
 arbitrary shell commands. Unsuccessful, refused, incomplete, non-shrinking or cancelled summaries do not replace
 the original context. With compaction enabled, a context-overflow error can trigger one compaction and retry;
 a sole oversized message or history with no safe removable prefix can still overflow.
+
+Freehand saves the original transcript before replacing it with a summary and keeps full shell output under
+`log/outputs/`. Use `freehand sessions search [SESSION] "search text"` to find matches in the transcript,
+archived history, and command output. Without a session ID, it searches the active session or the latest one
+in the current directory. Accelerated local turns use smaller in-context excerpts for large command results
+and include the path to the full output. Garbage collection keeps the transcript archives.
 
 Before replacement, the entire original transcript is archived under
 `<session>/log/outputs/compaction-*.json`. Conversation history in the interface is retained. The model's active

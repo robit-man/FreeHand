@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from freehand import __version__, session
-from freehand.runtime.agent import image_mime
+from freehand.runtime.agent import IMAGE_TYPES, image_mime
 
 MAX_OUTPUT_LINES = 400
 
@@ -29,6 +29,60 @@ def journal(d: Path) -> Iterator[dict[str, Any]]:
         try:
             yield json.loads(raw)
         except ValueError:
+            continue
+
+
+def _history_text(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for part in value:
+            yield from _history_text(part)
+    elif isinstance(value, dict) and value.get("type") not in IMAGE_TYPES:
+        for key in ("text", "content", "arguments", "input", "output", "command"):
+            if key in value:
+                yield from _history_text(value[key])
+        for call in value.get("tool_calls") or []:
+            yield from _history_text(call.get("function"))
+
+
+def search(d: Path, query: str, limit: int) -> Iterator[tuple[Path, str, str]]:
+    """Search a session's saved text without requiring a running model or a second index."""
+    pattern = re.compile(re.escape(query), re.IGNORECASE)
+    output = d / "log" / "outputs"
+    seen: set[str] = set()
+
+    def lines(path: Path) -> Iterator[tuple[str, str]]:
+        if path.is_symlink():
+            return
+        if path.suffix == ".json":
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            items = raw if isinstance(raw, list) else raw.get("items", [])
+            for i, item in enumerate(items, 1):
+                for value in _history_text(item):
+                    yield f"item {i}", value
+        else:
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                for i, line in enumerate(handle, 1):
+                    yield f"line {i}", line
+
+    files = [d / "transcript.json", *sorted(output.glob("t*_c*.txt"), reverse=True),
+             *sorted(output.glob("compaction-*.json"), reverse=True), d / "log" / "journal.jsonl"]
+    for path in files:
+        try:
+            for location, value in lines(path):
+                match = pattern.search(value)
+                if match is None:
+                    continue
+                start, end = max(0, match.start() - 70), min(len(value), match.start() + 170)
+                excerpt = " ".join("".join(c if c.isprintable() else " " for c in value[start:end]).split())
+                if excerpt in seen:
+                    continue
+                seen.add(excerpt)
+                yield path, location, ("…" if start else "") + excerpt + ("…" if end < len(value) else "")
+                if len(seen) >= limit:
+                    return
+        except (OSError, ValueError, AttributeError):
             continue
 
 

@@ -148,15 +148,31 @@ def usage_checkpoint(agent: Any) -> dict[str, Any]:
             "request": fingerprint([agent.cfg.get("model"), agent.provider.name, agent.prompt, agent.tools])}
 
 
-def context_tokens(agent: Any) -> int:
+def context_tokens(agent: Any, items: list[dict[str, Any]] | None = None) -> int:
+    counter = getattr(agent, "measure_context", None)
+    if counter is not None:
+        count = counter(agent, items)
+        if count is not None:
+            return count
+    items = agent.items if items is None else items
     baseline = agent.meta.get("compaction_usage") or {}
     count = baseline.get("count", 0)
-    if (baseline.get("tokens", 0) > 0 and count <= len(agent.items)
-            and baseline.get("prefix") == fingerprint(agent.items[:count])
+    if (baseline.get("tokens", 0) > 0 and count <= len(items)
+            and baseline.get("prefix") == fingerprint(items[:count])
             and baseline.get("request") == fingerprint(
                 [agent.cfg.get("model"), agent.provider.name, agent.prompt, agent.tools])):
-        return baseline["tokens"] + estimate(agent.items[count:])
-    return estimate(agent.prompt) + estimate(agent.tools) + estimate(agent.items)
+        measured = baseline["tokens"]
+        scale = max(1, measured / max(1, baseline.get("estimate", measured)))
+        return measured + int(estimate(items[count:]) * scale)
+    return estimate(agent.prompt) + estimate(agent.tools) + estimate(items)
+
+
+def local_input_budget(cfg: dict[str, Any]) -> int:
+    size = int(cfg["context_window"])
+    extra = cfg.get("request_extra") or {}
+    output = extra.get("max_tokens") or extra.get("max_completion_tokens") or cfg.get("max_output_tokens")
+    output = output if type(output) is int and output > 0 else size // 4
+    return max(1, size - min(output, size - 1))
 
 
 def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:

@@ -92,3 +92,24 @@ def test_removing_a_session_removes_its_trace(tmp_path):
     calltrace.Trace(calltrace.trace_dir(d)).put({"x": 1})
     assert cli.main(["sessions", "rm", d.name, "-y"]) == 0
     assert not d.exists() and not calltrace.trace_dir(d).exists()
+
+
+def test_session_search_finds_compacted_messages_and_full_command_output(tmp_path, monkeypatch, capsys):
+    from freehand import cli, session
+    d = session.create(tmp_path, interactive=True)
+    (d / "messages.json").write_text('[{"time": 1}]')
+    log = d / "log" / "outputs"
+    log.mkdir(parents=True)
+    (d / "transcript.json").write_text(json.dumps({"items": [{"role": "user", "content": "Look up mixer notes"}]}))
+    (log / "t019_c1.txt").write_text("$ cat report.txt\nA MIXER benchmark from the full output\n")
+    (log / "compaction-0020-test.json").write_text(json.dumps({"items": [
+        {"type": "function_call_output", "output": "Older mixer results from before compaction"}
+    ]}))
+    assert cli.main(["sessions", "search", d.name, "Mixer"]) == 0
+    out = capsys.readouterr().out
+    assert "transcript.json (item 1)" in out
+    assert "t019_c1.txt (line 2)" in out
+    assert "compaction-0020-test.json (item 1)" in out
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["sessions", "search", "mixer", "--limit", "1"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 1

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import ctypes
 import hashlib
 import http.client
@@ -609,9 +610,33 @@ def effective_config(cfg: dict, url: str, props: dict, model_alias: str | None =
                 extra["reasoning_effort"] = fitted
     if model_alias and model_alias != cfg["model"]:
         extra["model"] = model_alias
+    for key in ("max_tokens", "max_completion_tokens"):
+        if type(extra.get(key)) is int and extra[key] > 0:
+            extra[key] = min(extra[key], output)
     if extra or "request_extra" in cfg:
         effective["request_extra"] = extra
     return effective
+
+
+def prompt_tokens(port: int, agent: Any, items: list[dict] | None = None) -> int | None:
+    """Count the formatted text request on the resident model without running inference."""
+    try:
+        if items is not None:
+            agent = copy.copy(agent)
+            agent.items = items
+        body = agent.provider.body(agent)
+        if any(isinstance(part, dict) and part.get("type") == "image_url"
+               for message in body["messages"] if isinstance(message.get("content"), list)
+               for part in message["content"]):
+            return None
+        prompt = local_json(port, "/apply-template", body, timeout=5).get("prompt")
+        if not isinstance(prompt, str):
+            return None
+        data = local_json(port, "/tokenize", {"content": prompt, "add_special": True}, timeout=5)
+        tokens = data.get("tokens")
+        return len(tokens) if isinstance(tokens, list) and tokens else None
+    except (OSError, http.client.HTTPException, AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def close(process: subprocess.Popen) -> None:
@@ -794,6 +819,7 @@ def accelerated(agent: Any) -> Iterator[None]:
         return
     process = None
     effective = None
+    previous_counter = getattr(agent, "measure_context", None)
     locks = contextlib.ExitStack()
     try:
         try:
@@ -892,12 +918,14 @@ def accelerated(agent: Any) -> Iterator[None]:
                 agent.log(f"Template reasoning effort: {cfg.get('reasoning_effort')} → "
                           f"{effective.get('reasoning_effort') or 'default'}.")
             agent.cfg = effective
+            agent.measure_context = lambda request, items=None: prompt_tokens(port, request, items)
             agent.accelerated_endpoint = {"api_base": effective["api_base"], "source": cfg["api_base"],
                                           "model": model, "alias": props["model_alias"],
                                           "weights": str(weights)}
         yield
     finally:
         agent.cfg = cfg
+        agent.measure_context = previous_counter
         agent.accelerated_endpoint = None
         try:
             if process is not None:

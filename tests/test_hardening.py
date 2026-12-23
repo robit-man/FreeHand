@@ -298,6 +298,14 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     old_ts = time.time() - 40 * 86400
     os.utime(old_trash, (old_ts, old_ts))
     os.utime(stale_snap, (old_ts, old_ts))
+    archived_session = isolated_home / "sessions" / "older-session"
+    outputs = archived_session / "log" / "outputs"
+    outputs.mkdir(parents=True)
+    archive = outputs / "compaction-0001-test.json"
+    archive.write_text('{"items":[]}')
+    shell_output = outputs / "t001_c1.txt"
+    shell_output.write_text("old output")
+    os.utime(archived_session, (old_ts, old_ts))
 
     cli.main(["doctor"])
     doc_out = capsys.readouterr().out
@@ -311,6 +319,7 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     gc_out = capsys.readouterr().out
     assert "Freed" in gc_out
     assert not old_trash.exists() and not orphan_trace.exists() and not rotated_log.exists() and not stale_snap.exists()
+    assert archive.is_file() and not shell_output.exists()
 
 
 def test_doctor_redacts_proxy_userinfo(tmp_path, isolated_home, capsys, monkeypatch):

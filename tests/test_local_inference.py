@@ -142,6 +142,26 @@ def test_turn_uses_actual_context_and_preserves_ollama_selection(launch):
     assert stopped == [proc]
 
 
+def test_prompt_count_uses_the_live_template_and_tokenizer(monkeypatch):
+    agent = SimpleNamespace(items=[{"role": "user", "content": "original"}])
+    agent.provider = SimpleNamespace(body=lambda request: {
+        "model": "m", "messages": request.items, "tools": [{"type": "function"}]})
+    requests = []
+
+    def request(port, path, body, **kwargs):
+        requests.append((port, path, body))
+        return {"prompt": "retained prompt"} if path == "/apply-template" else {"tokens": [1, 2, 3]}
+
+    monkeypatch.setattr(fast, "local_json", request)
+    kept = [{"role": "user", "content": "retained"}]
+    assert fast.prompt_tokens(9999, agent, kept) == 3
+    assert requests[0] == (9999, "/apply-template", agent.provider.body(SimpleNamespace(items=kept)))
+    assert requests[1] == (9999, "/tokenize", {"content": "retained prompt", "add_special": True})
+    assert agent.items[0]["content"] == "original"
+    image = [{"role": "user", "content": [{"type": "image_url", "image_url": "https://example.test/image"}]}]
+    assert fast.prompt_tokens(9999, agent, image) is None and len(requests) == 2
+
+
 def test_cancelled_startup_cleans_up_lease(launch):
     agent, original, commands, stopped, proc = launch
 

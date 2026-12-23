@@ -385,11 +385,21 @@ def read_json(path: Path, default: Any) -> Any:
         return default
 
 
-def write_json(path: Path, data: Any) -> bytes:
+def write_json(path: Path, data: Any, *, durable: bool = False) -> bytes:
     raw = (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(raw)
+    with tmp.open("wb") as f:
+        f.write(raw)
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
     os.replace(tmp, path)
+    if durable and os.name == "posix":
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     return raw
 
 
@@ -587,14 +597,20 @@ def user_message(parts: list[dict[str, Any]]) -> dict[str, Any]:
     return {"type": "message", "role": "user", "content": parts}
 
 
-def truncate_middle(text: str, limit: int, full_path: str | None) -> str:
-    if limit <= 0 or len(text) <= limit:
+def truncate_middle(text: str, limit: int, full_path: str | None, *, byte_limit: int | None = None) -> str:
+    kept = min(limit, len(text)) if limit > 0 else len(text)
+    head, tail = text[:kept // 2], text[len(text) - (kept - kept // 2):]
+    if byte_limit is not None:
+        first, last = head.encode("utf-8"), tail.encode("utf-8")
+        if len(first) + len(last) > byte_limit:
+            split = byte_limit // 2
+            head = first[:split].decode("utf-8", errors="ignore")
+            tail = last[-(byte_limit - split):].decode("utf-8", errors="ignore") if byte_limit else ""
+    removed = len(text) - len(head) - len(tail)
+    if not removed:
         return text
-    head = limit // 2
-    tail = limit - head
-    removed = len(text) - head - tail
     where = f"; full output: {full_path}" if full_path else ""
-    return text[:head] + f"\n…[{removed} chars truncated{where}]…\n" + text[-tail:]
+    return head + f"\n…[{removed} chars truncated{where}]…\n" + tail
 
 
 class ModelError(Exception):
@@ -812,6 +828,7 @@ class Agent:
         self.stream_listener: Callable[[str, dict[str, Any]], Any] | None = None   # sees every streamed event
         self.prefill_listener: Callable[[tuple[int, int] | None], None] | None = None
         self.image_view_listener: Callable[[list[str]], None] | None = None
+        self.measure_context: Callable[..., int | None] | None = None
         self._pending_summaries: list[str] = []
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
@@ -1559,15 +1576,33 @@ class Agent:
         self.journal(kind, **fields)
         self.observe(kind, **fields)
 
-    def compact_context(self, *, force: bool = False) -> bool:
+    def compact_context(self, *, force: bool = False, before: int | None = None) -> bool:
         opts = _compaction.settings(self.cfg)
-        before = _compaction.context_tokens(self)
+        if before is None:
+            before = _compaction.context_tokens(self)
         # Off, compaction is still a last resort at the window's edge: a turn that overflows is lost anyway, and a
         # model that keeps its own context short never gets there. The person's start point is for opting in.
         limit = _compaction.threshold(self.cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
+        budget = _compaction.local_input_budget(self.cfg) if self.measure_context else None
+        if budget is not None:
+            if not opts["enabled"]:
+                reserve = min(opts["reserve_tokens"], int(self.cfg["context_window"]) // 2)
+                limit = int(self.cfg["context_window"]) - reserve
+            limit = min(budget, limit if limit is not None else budget)
         if not force and (limit is None or before <= limit):
             return False
-        prepared = _compaction.prepare(self.items, opts["keep_recent_tokens"])
+        keep = opts["keep_recent_tokens"]
+        if budget is not None:
+            rough = _compaction.estimate(self.items) + _compaction.estimate(self.prompt)
+            keep = min(keep, budget // 2) * min(rough, before) // max(1, before)
+            for candidate in dict.fromkeys((keep, keep // 2, 0)):
+                prepared = _compaction.prepare(self.items, candidate)
+                if prepared and _compaction.context_tokens(self, prepared["kept"]) < budget * 3 // 4:
+                    break
+            else:
+                prepared = None
+        else:
+            prepared = _compaction.prepare(self.items, keep)
         if prepared is None:
             return False
         self._check_cancel()
@@ -1589,18 +1624,20 @@ class Agent:
                     continue
                 content = _compaction.prompt(messages, self.provider, previous, split)
                 request.items = [self.provider.user([{"type": "input_text", "text": content}])]
-                cap = int(original_cfg.get("max_output_tokens") or 16384)
-                window = _compaction.window(original_cfg)
-                if window:
-                    cap = min(cap, int(window) - _compaction.estimate(request.items)
-                              - _compaction.estimate(request.prompt) - 1024)
-                if cap < 256:
-                    raise ValueError("not enough context space to generate a summary")
                 extra = dict(original_cfg.get("request_extra") or {})
                 for key in ("tools", "tool_choice", "parallel_tool_calls", "messages", "input", "system",
                             "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens",
                             "response_format", "text"):
                     extra.pop(key, None)
+                request.cfg["request_extra"] = extra
+                cap = int(original_cfg.get("max_output_tokens") or 16384)
+                window = _compaction.window(original_cfg)
+                if window:
+                    cap = min(cap, int(window) - _compaction.context_tokens(request) - 1024)
+                if budget is not None:
+                    cap = min(cap, max(256, budget // 8))
+                if cap < 256:
+                    raise ValueError("not enough context space to generate a summary")
                 request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
                                "parallel_tool_calls": True, "request_extra": extra}
                 resp = self.call_model()
@@ -1630,7 +1667,9 @@ class Agent:
         self._check_cancel()
         replacement = [self.provider.user([{"type": "input_text", "text":
                                            _compaction.PREFIX + summary + _compaction.SUFFIX}]), *prepared["kept"]]
-        if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
+        after = _compaction.context_tokens(self, replacement)
+        if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original) or (
+                budget is not None and (after >= before or after > budget)):
             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
             return False
         # A concurrent transcript edit must win over the summary of the old version.
@@ -1639,12 +1678,16 @@ class Agent:
             self.compaction_event("compaction_failed", error="the transcript changed while summarizing; kept the edit")
             return False
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
-        write_json(archive, {"items": original})
+        try:
+            write_json(archive, {"items": original}, durable=True)
+        except OSError as exc:
+            self.compaction_event("compaction_failed", error=f"could not save the original transcript: {exc}")
+            return False
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
         self.request_ends = []
         self.meta.pop("compaction_usage", None)
-        self.context_est = _compaction.context_tokens(self)
+        self.context_est = after
         self.edited_pending = True
         self.save_transcript()
         self.save_meta()
@@ -1741,7 +1784,9 @@ class Agent:
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
-        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
+        byte_limit = max(128, _compaction.local_input_budget(self.cfg) // 3) if self.measure_context else None
+        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile),
+                               byte_limit=byte_limit)
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
 
@@ -1892,7 +1937,7 @@ class Agent:
                 self.journal("user", text=text, queued=True, images=len(images), **delivery)
                 self.observe("delivered", text=text, images=images, **delivery)
             m["turn"] += 1
-            if not overflow_compacted:
+            if not overflow_compacted and self.measure_context is None:
                 self.compact_context()
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
@@ -1909,8 +1954,22 @@ class Agent:
                 self.journal("goal_note_reminder")
             if progress_note or goal_note:
                 self.save_transcript()
+            if self.measure_context is not None:
+                before = _compaction.context_tokens(self)
+                if not overflow_compacted and self.compact_context(before=before):
+                    before = self.context_est or _compaction.context_tokens(self)
+                    overflow_compacted = True
+                if before > _compaction.local_input_budget(self.cfg):
+                    return "context_full", (f"the request needs {before:,} input tokens and cannot reserve output "
+                                            f"within the model's {self.cfg['context_window']:,}-token window")
             self.observe("model_call", turn=m["turn"])
-            checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
+            known_window = self.measure_context is not None or _compaction.window(self.cfg) is not None
+            checkpoint = None
+            if known_window or _compaction.settings(self.cfg)["enabled"]:
+                checkpoint = _compaction.usage_checkpoint(self)
+            if checkpoint is not None and known_window:
+                checkpoint["estimate"] = (_compaction.estimate(self.items) + _compaction.estimate(self.prompt)
+                                          + _compaction.estimate(self.tools))
             try:
                 resp = self.call_model()
             except ModelError as exc:
@@ -1990,6 +2049,8 @@ class Agent:
                 self.save_transcript()
                 self.save_meta()
                 return "stopped_refusal", refused
+            if self.measure_context is not None and resp.get("status") == "incomplete":
+                resp["_discard_partial_tool_calls"] = True
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns

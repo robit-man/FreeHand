@@ -785,6 +785,32 @@ def choose_ollama_model(cfg: dict[str, Any]) -> str | None:
 
 def cmd_sessions(args: argparse.Namespace) -> int:
     from freehand import session
+    if args.action == "search":
+        query = args.query if args.query is not None else args.id
+        if not query or not query.strip() or args.limit < 1:
+            print("Use freehand sessions search [SESSION] QUERY with a positive result limit.", file=sys.stderr)
+            return 2
+        if args.query is not None:
+            d = session.find(args.id)
+        else:
+            d = session.active_session_dir()
+            if d is None:
+                here = session.for_cwd(Path.cwd(), interactive_only=False)
+                d = Path(here[0]["path"]) if here else None
+        if d is None:
+            print("No matching session. Run freehand sessions --all to find its ID.", file=sys.stderr)
+            return 1
+        from freehand import export
+        hit = False
+        for path, location, excerpt in export.search(d, query, args.limit):
+            hit = True
+            print(f"{path} ({location}): {excerpt}")
+        if not hit:
+            print("No matching session history.")
+        return 0
+    if args.query is not None:
+        print("A query is only accepted by freehand sessions search.", file=sys.stderr)
+        return 2
     if args.action in ("rm", "export"):
         d = session.find(args.id) if args.id else None
         if d is None:
@@ -1306,7 +1332,14 @@ def cmd_gc(args: argparse.Namespace) -> int:
             except OSError:
                 continue
             if mtime < cutoff and any(out_dir.iterdir()):
-                remove(out_dir, f"sessions/{entry.name}/log/outputs")
+                children = list(out_dir.iterdir())
+                archives = set(out_dir.glob("compaction-*.json"))
+                if archives:
+                    for path in children:
+                        if path not in archives:
+                            remove(path, f"sessions/{entry.name}/log/outputs/{path.name}")
+                else:
+                    remove(out_dir, f"sessions/{entry.name}/log/outputs")
     # 4. Stale snapshot repos (workdir gone) + git gc --auto on active ones
     snaps = home / "snapshots"
     if snaps.is_dir():
@@ -1526,9 +1559,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="refresh models.json context windows and pricing from the model catalog (models.dev)")
     p.add_argument("--catalog-url", help="override the catalog JSON URL for --sync")
     p.set_defaults(func=cmd_models)
-    p = sub.add_parser("sessions", help="list, export or delete sessions")
-    p.add_argument("action", nargs="?", choices=["list", "export", "rm"], default="list")
+    p = sub.add_parser("sessions", help="list, search, export or delete sessions")
+    p.add_argument("action", nargs="?", choices=["list", "search", "export", "rm"], default="list")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix is enough)")
+    p.add_argument("query", nargs="?", help="search: text to find, optionally after a session ID")
     p.add_argument("--all", action="store_true", help="list sessions from every directory")
     p.add_argument("--limit", type=int, default=30)
     p.add_argument("-o", "--output", help="export: write to this file instead of stdout (.html for a web page)")

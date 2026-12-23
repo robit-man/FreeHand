@@ -450,3 +450,69 @@ def test_fallback_summarizes_once_on_overflow_then_retries(tmp_path):
     assert a.run_turn(interactive=True) == ("replied", "finished")
     assert seen == [False, True, False]
 
+
+def test_measured_local_budget_rescues_the_turn_before_a_request_reaches_the_edge(tmp_path):
+    a, _ = agent(tmp_path, context_window=65536, max_output_tokens=8192, compaction={
+        "enabled": False, "keep_recent_tokens": 20000,
+    })
+    a.items = [user("old work " + "漢" * 41000), say("progress " + "漢" * 20000), user("continue")]
+    a.save_transcript()
+    original = copy.deepcopy(a.items)
+    assert c.context_tokens(a) < 49000 and c.prepare(a.items, 20000) is None
+    a.measure_context = lambda request, items=None: estimate_dense(request.items if items is None else items)
+
+    def estimate_dense(items):
+        return sum(len(c.text(item.get("content"))) for item in items) + 1024
+
+    seen = []
+
+    def respond():
+        seen.append(a._compacting)
+        if not a._compacting:
+            assert c.context_tokens(a) <= 65536 - 8192
+        return {"status": "completed", "output": [say("checkpoint" if a._compacting else "finished")],
+                "usage": {"input_tokens": 1200, "output_tokens": 15}}
+
+    a.call_model = respond
+    assert a.run_turn(interactive=True) == ("replied", "finished")
+    assert seen == [True, False]
+    archive, = a.out_dir.glob("compaction-*.json")
+    assert json.loads(archive.read_text())["items"] == original
+    assert original[-1] in a.items
+
+
+def test_local_guard_preserves_an_oversized_unsplittable_message_without_sending(tmp_path):
+    a, _ = agent(tmp_path, context_window=8192, max_output_tokens=2048)
+    a.items = [user("x" * 8000)]
+    a.save_transcript()
+    a.measure_context = lambda request, items=None: 8190
+    a.call_model = lambda: pytest.fail("would send a request without output headroom")
+    assert a.run_turn(interactive=True)[0] == "context_full"
+    assert transcript(a.h) == a.items
+
+
+def test_incomplete_chat_reply_keeps_only_complete_tool_calls():
+    chat = providers.get(providers.CHAT)
+    reply = {"status": "incomplete", "_discard_partial_tool_calls": True,
+             "output": {"role": "assistant", "content": "working",
+             "tool_calls": [{"id": "done", "function": {"name": "bash", "arguments": '{"command":"pwd"}'}},
+                            {"id": "cut", "function": {"name": "bash", "arguments": '{"command":"'}}]}}
+    original = copy.deepcopy(reply)
+    items, calls, text = chat.digest(reply)
+    assert text == "working"
+    assert [call["call_id"] for call in calls] == ["done"]
+    assert [call["id"] for call in items[0]["tool_calls"]] == ["done"]
+    assert reply == original
+
+
+def test_accelerated_shell_excerpt_links_to_full_searchable_output(tmp_path):
+    from freehand import export
+    a, _ = agent(tmp_path, context_window=4096, max_output_tokens=1024)
+    a.measure_context = lambda *_: 0
+    shown = a.tool_bash({"command": "printf '起點%.0s' {1..3000}; echo recoverable-tail"}, 1)
+    assert len(shown.encode()) < 1350 and "chars truncated; full output:" in shown
+    assert "recoverable-tail" in shown
+    file = a.out_path(1)
+    assert file.read_text().count("起點") == 3001
+    assert next(iter(export.search(a.h, "recoverable-tail", 1)))[0] == file
+
