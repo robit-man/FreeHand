@@ -1,4 +1,9 @@
-# Freehand
+# Freehand Local
+
+<p align="center">
+  <img src="docs/assets/freehand-local-header.svg" width="690"
+       alt="Freehand Local. DONT TREAD ON ME OR MY MODELS.">
+</p>
 
 ## Quick start
 
@@ -28,14 +33,7 @@ and Freehand can fall back to the regular Ollama API. The broker is part of
 Run `/telegram` to link a bot to the current session and work from your phone with live thinking, tool output,
 Markdown replies and queued prompts. [Telegram setup](docs/usage.md#telegram)
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
-    <img src="docs/assets/readme-header-light.svg?v=bold-2" alt="Freehand. Give the model a freehand!" width="640">
-  </picture>
-</p>
-
-Freehand is a coding agent for your terminal. The model gets a shell and manages its own context. You can
+Freehand Local is a coding agent for your terminal. The model gets a shell and manages its own context. You can
 interrupt a turn, resume a session, or open the same conversation in a browser.
 
 [![npm version](https://img.shields.io/npm/v/freehand-local)](https://www.npmjs.com/package/freehand-local)

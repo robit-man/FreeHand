@@ -1,4 +1,9 @@
-# freehand-local
+# Freehand Local
+
+<p align="center">
+  <img src="https://cdn.jsdelivr.net/npm/freehand-local@0.1.37/freehand-local-header.svg" width="690"
+       alt="Freehand Local. DONT TREAD ON ME OR MY MODELS.">
+</p>
 
 Freehand Local is a coding agent for Linux and macOS. This package bundles the Python application and uses uv to
 run it. Missing uv, Python 3.12, and Python package dependencies are installed automatically on first launch.

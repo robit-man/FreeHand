@@ -12,6 +12,7 @@ import tempfile
 MEMORY_REPO = "https://github.com/robit-man/neural-commits-bridge.git"
 MEMORY_TAG = "v0.1.0"
 MEMORY_COMMIT = "994ac07dcaba5c00780fd48d4b0734464f052295"
+README_HEADER = "freehand-local-header.svg"
 
 
 def main() -> None:
@@ -36,12 +37,14 @@ def main() -> None:
                     "description": "Freehand coding agent with Ollama as the default",
                     "bin": {"freehand": "freehand"}, "os": ["darwin", "linux"],
                     "engines": {"node": ">=18"}, "dependencies": {"tar": "7.5.24"},
-                    "files": ["freehand", "provision-uv.js", wheel.name, adapter.name, "THIRD_PARTY_NOTICES.md"]}
+                    "files": ["freehand", "provision-uv.js", wheel.name, adapter.name, README_HEADER,
+                              "THIRD_PARTY_NOTICES.md"]}
         (package / "package.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for filename in ("freehand", "provision-uv.js", "README.md"):
             shutil.copy2(root / "npm" / filename, package / filename)
         for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
             shutil.copy2(root / filename, package / filename)
+        shutil.copy2(root / "docs" / "assets" / README_HEADER, package / README_HEADER)
         subprocess.run(["npm", "pack", "--pack-destination", str(out)], cwd=package, check=True)
 
 

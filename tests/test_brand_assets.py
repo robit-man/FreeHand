@@ -76,15 +76,16 @@ def test_web_serves_the_same_brand_assets_that_ship_on_disk():
         assert data == (ROOT / "src/freehand/web" / name).read_bytes()
 
 
-def test_readme_references_both_updated_headers_with_a_shared_cache_version():
-    readme = (ROOT / "README.md").read_text()
-    urls = re.findall(r'(?:srcset|src)="(docs/assets/readme-header-(?:light|dark)\.svg\?v=[^"]+)"', readme)
-    assert len(urls) == 2
-    assert {url.split("?")[0] for url in urls} == {
-        "docs/assets/readme-header-light.svg", "docs/assets/readme-header-dark.svg",
-    }
-    assert len({url.split("?v=")[1] for url in urls}) == 1
-    assert all((ROOT / url.split("?")[0]).is_file() for url in urls)
+def test_readmes_use_the_same_mark_as_the_browser():
+    header_path = "docs/assets/freehand-local-header.svg"
+    header = svg(header_path)
+    snake = header.find(f"{NS}g[@id='snake']")
+    mark = svg("src/freehand/web/snake-a100.svg")
+    assert [p.get("d") for p in snake.iter(NS + "path")] == [p.get("d") for p in mark.iter(NS + "path")]
+    assert [node.text for node in header.iter(NS + "text")] == ["FREEHAND", "LOCAL", "DONT TREAD ON ME OR MY MODELS"]
+    assert f'src="{header_path}"' in (ROOT / "README.md").read_text()
+    assert re.search(r'https://cdn\.jsdelivr\.net/npm/freehand-local@[\d.]+/freehand-local-header\.svg"',
+                     (ROOT / "npm" / "README.md").read_text())
 
 
 def test_readme_shows_the_benchmark_chart_after_the_title():
