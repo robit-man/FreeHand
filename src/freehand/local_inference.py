@@ -948,8 +948,7 @@ def accelerated(agent: Any) -> Iterator[None]:
                 locks.enter_context(model_lock(agent, weights))
                 locks.enter_context(model_lock(agent))
                 process, port, props = launch_direct(agent, binary, help_text, files, model, info, requested, trained)
-                effective = effective_config({**cfg, "max_output_tokens": cfg.get("max_output_tokens") or 8192},
-                                             f"http://127.0.0.1:{port}", props)
+                effective = effective_config(cfg, f"http://127.0.0.1:{port}", props)
             else:
                 status = broker_status()
                 resident = existing_server(status, weights, projector)

@@ -300,6 +300,24 @@ def test_without_broker_direct_launch_rechecks_memory_and_retries(launch, monkey
     assert stopped == [proc] * 4
 
 
+@pytest.mark.parametrize(("context", "output_limit", "expected"),
+                         [(8192, None, 2048), (65536, None, 16384), (262144, None, 32768), (262144, 4096, 4096)])
+def test_direct_output_budget_uses_the_live_context(launch, monkeypatch, context, output_limit, expected):
+    agent, original, _, _, process = launch
+    monkeypatch.setenv("HOME", str(agent.log_dir))
+    original.update(context_window=context, max_output_tokens=output_limit)
+
+    def absent():
+        raise fast.BrokerAbsent("no broker")
+
+    monkeypatch.setattr(fast, "discovery", absent)
+    props = {"default_generation_settings": {"n_ctx": context}, "model_alias": original["model"]}
+    monkeypatch.setattr(fast, "launch_direct", lambda *_: (process, 8001, props))
+    with fast.accelerated(agent):
+        assert agent.cfg["context_window"] == context
+        assert agent.cfg["max_output_tokens"] == expected
+
+
 def test_broker_failure_does_not_start_a_direct_server(launch, monkeypatch):
     agent, original, commands, _, _ = launch
 
