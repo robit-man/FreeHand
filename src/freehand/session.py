@@ -854,6 +854,10 @@ def auto_title(d: Path) -> str | None:
     if not asked:
         return None
     cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    # Naming a conversation should not cold-load the local model after the accelerated turn released it.
+    if (uses_ollama(cfg) and cfg.get("auth") == "none"
+            and os.environ.get("FREEHAND_LOCAL_INFERENCE", cfg.get("local_inference", "auto")) == "auto"):
+        return None
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
         h = Path(td) / "title"
         h.mkdir()

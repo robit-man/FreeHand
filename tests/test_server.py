@@ -819,6 +819,23 @@ def test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it(
     assert session.auto_title(named) is None                                   # the person's name stays
 
 
+def test_automatic_title_does_not_load_an_ollama_model_for_accelerated_sessions(project, monkeypatch):
+    from freehand.runtime.agent import Agent
+
+    monkeypatch.setenv("FREEHAND_LOCAL_INFERENCE", "auto")
+    d = session.create(project.hub.cwd, interactive=True, overrides={
+        **session.service_settings("ollama"), "provider": "openai-chat", "model": "local-model",
+    })
+    agent = Agent(d)
+    agent.start()
+    agent.journal("user", text="Inspect the deployment")
+    original_session = (d / "session.json").read_text()
+    monkeypatch.setattr(Agent, "call_model", lambda *_: pytest.fail("title must not start an Ollama request"))
+
+    assert session.auto_title(d) is None
+    assert (d / "session.json").read_text() == original_session
+
+
 @pytest.mark.parametrize("provider", ["openai-responses", "openai-chat"])
 def test_a_session_is_listed_under_its_first_line_while_its_first_turn_runs(project, provider):
     gate = threading.Event()
