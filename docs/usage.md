@@ -615,6 +615,8 @@ Launch Freehand normally and use `/memory status` for status, `/memory init` to 
 model, or `/memory read lab/voltage` to read an approved claim. The adapter runs in the Freehand process.
 The first proposal can initialize the private catalog for the configured local Ollama model.
 An existing default companion catalog can be opened directly.
+The bundled bridge also provides a loopback gateway for registered activation-aware workflows. Learning and applying
+an overlay requires the compatible native runner and its verifier. See the bridge's workflow configuration.
 
 Enter `/memory` to open the inspector in the terminal or browser. The browser sidebar also has a **Neural Commits**
 button. Both views show the model binding, registered workflow scope, claim revisions, and native overlay changes.

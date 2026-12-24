@@ -10,8 +10,8 @@ import tempfile
 
 
 MEMORY_REPO = "https://github.com/robit-man/neural-commits-bridge.git"
-MEMORY_TAG = "v0.1.0"
-MEMORY_COMMIT = "994ac07dcaba5c00780fd48d4b0734464f052295"
+MEMORY_TAG = "v0.2.0"
+MEMORY_COMMIT = "94c6c94894508f613d4bfb157067670382e95792"
 README_HEADER = "freehand-local-header.svg"
 
 
