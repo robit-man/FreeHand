@@ -1923,9 +1923,12 @@ class Agent:
             raise
         finally:
             # Record the outcome observed by the harness. Independent verification can cite the original journal.
-            self.journal("run_outcome", status=status, start_turn=start_turn,
-                         elapsed_s=round(time.monotonic() - started, 3),
-                         provider=self.provider.name, model=str(self.cfg.get("model") or ""))
+            try:
+                self.journal("run_outcome", status=status, start_turn=start_turn,
+                             elapsed_s=round(time.monotonic() - started, 3),
+                             provider=self.provider.name, model=str(self.cfg.get("model") or ""))
+            except OSError:
+                self.observe("log", message="Could not save the run outcome to the session journal.")
 
     def _run_turn(self, interactive: bool, *, checkpoint: dict[str, int] | None = None) -> tuple[str, str]:
         # Keep session-wide turn numbers while giving each run its own loop budget.

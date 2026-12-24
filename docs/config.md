@@ -414,9 +414,10 @@ Freehand waits for a hook's own command; processes the hook starts in the backgr
 Redirect such a process's output (`cmd > /dev/null 2>&1 &`, or to a log file): otherwise what it prints is kept in a
 hidden temporary file until it exits.
 
-Both terminal and headless sessions emit `post_turn` with the session, working directory, status, elapsed seconds
-and turn counter. For a verified workflow, register the exact project and its local activation-aware provider in
-your user settings.
+Terminal, headless, browser and worker sessions emit `post_turn` with the session, working directory, status,
+elapsed seconds and turn counter. The session journal also records `run_outcome` events with the model, provider
+and turn range, including for unregistered work. For a verified workflow, register the exact project and its local
+activation-aware provider in your user settings.
 
 ```json
 {
