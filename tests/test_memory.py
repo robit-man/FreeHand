@@ -78,6 +78,50 @@ def test_bundled_memory_uses_local_store_with_no_daemon(tmp_path, monkeypatch, c
     assert result["revision"] == candidate
 
 
+def test_catalog_distinguishes_staged_approved_and_rolled_back_claims(monkeypatch, tmp_path):
+    pytest.importorskip("neural_commits_bridge")
+    from neural_commits_bridge.backend import OllamaBackend
+    from freehand.memory_native import access, catalog
+
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "home"))
+    config = {"api_base": "http://127.0.0.1:11434/v1", "model": "lab:q4"}
+    monkeypatch.setattr(OllamaBackend, "model_digest", lambda self: "sha256:" + "a" * 64)
+    monkeypatch.setattr(OllamaBackend, "read", lambda self, record, fields: {key: record[key] for key in fields})
+    assert catalog() == {"binding": None, "revisions": [], "more": False}
+    first = dict(scope="lab/gain", value="42", status="reported", evidence_digest="sha256:" + "b" * 64, source="fixture")
+    second = {**first, "value": "61", "status": "verified"}
+    one = access("/v1/claims/propose", first, config=config)["candidate"]
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps(first))
+    access("/approve", {"candidate": one, "receipt": str(receipt)}, config=config)
+    two = access("/v1/claims/propose", second, config=config)["candidate"]
+    older, newest = catalog("lab/gain")["revisions"]
+    assert not newest["approved"] and not newest["active"] and newest["before"] == first
+    assert older["active"] and older["epoch"] == 1
+    receipt.write_text(json.dumps(second))
+    access("/approve", {"candidate": two, "receipt": str(receipt)}, config=config)
+    newest, older = catalog()["revisions"]
+    assert newest["active"] and newest["approved"] and newest["epoch"] == 2 and not older["active"]
+    access("/rollback", {"scope": first["scope"], "target": one, "epoch": 2}, config=config)
+    newest, older = catalog()["revisions"]
+    assert not newest["active"] and older["active"] and older["epoch"] == 3
+    assert catalog("lab/other")["revisions"] == []
+    assert set(catalog()["binding"]) == {"kind", "model", "digest"}
+
+
+def test_overlay_output_deltas_match_explicit_matrix_and_bias():
+    np = pytest.importorskip("numpy")
+    from freehand.memory_overlay import output_deltas
+
+    a = np.array([[2, 0, 1], [0, 1, 1]], dtype=float)
+    b = np.array([[1, 1], [1, -1], [0, 0]], dtype=float)
+    core = np.array([[0, 0.25], [0.5, 0]], dtype=float)
+    bias = np.array([0.125, -0.5])
+    weights, offsets = output_deltas(a, b, core, bias)
+    assert weights.tolist() == pytest.approx(np.linalg.norm(b @ core @ a, axis=1).tolist())
+    assert offsets.tolist() == pytest.approx([-0.375, 0.625, 0])
+
+
 def test_accelerated_claim_reader_checks_binding_and_uses_resident_model(tmp_path, monkeypatch):
     pytest.importorskip("neural_commits_bridge")
     from neural_commits_bridge import protocol

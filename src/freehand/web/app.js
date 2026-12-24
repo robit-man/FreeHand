@@ -4216,8 +4216,9 @@ const goalCommand = guard(async (text) => {
 });
 
 const memoryCommand = guard(async (text) => {
-  if (!view.session) return toast("there is no session yet");
   const arg = String(text || "").replace(/^\s*\/memory\b\s*/, "");
+  if (arg.trim() === "view") return window.freehandMemoryPanel.open();
+  if (!view.session) return toast("there is no session yet");
   const data = await api(at("memory"), { arg });
   const words = JSON.stringify(data.result);
   toast(words.length > 480 ? words.slice(0, 480) + "\u2026" : words);
@@ -4289,7 +4290,7 @@ const COMMANDS = [
   ["/login", "sign in, or add an API key", () => openSettings("account")],
   ["/settings", "theme, notifications and the rest", () => openSettings("defaults")],
   ["/goal", "keep working toward an objective \u00b7 /goal pause, resume, clear, or budget N", (text) => goalCommand(text)],
-  ["/memory", "neural-commit memory claims: /memory status, read, propose", (text) => memoryCommand(text)],
+  ["/memory", "neural-commit memory: /memory view, status, read, propose", (text) => memoryCommand(text)],
   ["/status", "model, credentials, context and cost of this session", () => statusNotice()],
   ["/usage", "this session's tokens and cost", () => usageNotice()],
   ["/thinking", "show the model's reasoning summaries (full) or leave them out", () => thinkingCommand()],

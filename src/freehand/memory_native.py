@@ -9,7 +9,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 from freehand import session
-from freehand.memory import MAX_INPUT, MemoryError, PROTOCOL
+from freehand.memory import MAX_INPUT, MemoryError, PROTOCOL, SCOPE
 from freehand.runtime import auth
 
 
@@ -133,6 +133,43 @@ def initialization_lock(home: Path):
     with os.fdopen(fd, "wb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def catalog(scope: str = "") -> dict:
+    """Take a single catalog snapshot without loading a model or changing a ref."""
+    if scope and not SCOPE.fullmatch(scope):
+        raise MemoryError("Enter an exact scope ID.")
+    Store, protocol = adapter()
+    path = state_root()
+    if not path.exists() and not path.is_symlink():
+        return {"binding": None, "revisions": [], "more": False}
+    try:
+        require_private(path)
+        store = Store(path)
+        with store.connection() as db:
+            rows = db.execute("""
+                SELECT r.id, r.created_ns, a.id IS NOT NULL AS approved, f.head, f.epoch
+                FROM revisions r
+                LEFT JOIN approvals a ON a.id = r.id
+                LEFT JOIN refs f ON f.scope = r.scope
+                WHERE r.scope = ? OR ? = ''
+                ORDER BY CASE WHEN ? <> '' AND r.id = f.head THEN 0 ELSE 1 END, r.created_ns DESC, r.id DESC
+                LIMIT 41
+            """, (scope, scope, scope)).fetchall()
+            revisions = []
+            for row in rows[:40]:
+                body = store._revision(db, row["id"], approved=bool(row["approved"]))
+                parent = body["expected"]["head"]
+                before = store._revision(db, parent, approved=True)["claim"] if parent else None
+                revisions.append(dict(id=row["id"], staged_at=row["created_ns"] // 1_000_000, parent=parent,
+                                      claim=body["claim"], before=before, active=row["id"] == row["head"],
+                                      approved=bool(row["approved"]), epoch=row["epoch"]))
+        return {"binding": {k: store.binding[k] for k in ("kind", "model", "digest")},
+                "revisions": revisions, "more": len(rows) > 40}
+    except protocol.BridgeError as error:
+        raise MemoryError(str(error)) from error
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
+        raise MemoryError("Could not read the private memory catalog.") from error
 
 
 def access(endpoint, payload=None, *, config=None):

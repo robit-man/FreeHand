@@ -715,6 +715,34 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
              white-space: nowrap; }
 #drawer-tools { display: flex; gap: 8px; align-items: center; }
 #drawer-body { flex: 1; overflow: auto; padding: 14px 18px 30px; min-height: 0; }
+.memory-panel h3 { margin: 0 0 8px; font-size: 14px; }
+.memory-panel h4 { margin: 0; font: 600 12px/1.4 var(--mono); overflow-wrap: anywhere; }
+.memory-content { margin-bottom: 22px; overflow-wrap: anywhere; }
+.memory-content .lede { margin: 3px 0 10px; }
+.memory-binding { margin: 0; color: var(--soft); font: 12px/1.6 var(--mono); }
+.memory-filter, .memory-row { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.memory-filter { margin-bottom: 10px; }
+.memory-filter input { width: 100%; min-width: 0; padding: 5px 8px; border-radius: 6px;
+                       border: 1px solid var(--hair); background: var(--raised); }
+.memory-timeline { margin: 14px 0 0 5px; padding: 0 0 0 15px; border-left: 1px solid var(--hair); list-style: none; }
+.memory-revision { position: relative; padding: 9px 11px; margin-bottom: 10px;
+                   border: 1px solid var(--hair); border-radius: 8px; }
+.memory-revision::before { content: ""; position: absolute; top: 13px; left: -20px; width: 8px; height: 8px;
+                           background: var(--faint); border-radius: 50%; }
+.memory-revision[data-active="true"]::before { background: var(--ok); }
+.memory-row strong { min-width: 0; font: 600 12px/1.5 var(--mono); }
+.memory-state { color: var(--muted); font-size: 11px; }
+.memory-revision[data-active="true"] .memory-state { color: var(--ok); }
+.memory-value { margin: 4px 0; }
+.memory-value del, .memory-arrow, .memory-details { color: var(--muted); }
+.memory-details { font-size: 12px; }
+.memory-details p { margin: 4px 0; }
+.memory-site { margin: 10px 0; padding: 10px; border: 1px solid var(--hair); border-radius: 8px; }
+.memory-deltas { width: 100%; border-collapse: collapse; font: 11px/1.4 var(--mono); }
+.memory-deltas th, .memory-deltas td { padding: 4px 5px; text-align: left; border-bottom: 1px solid var(--hair); }
+.memory-magnitude meter { display: block; width: 100%; min-width: 20px; height: 5px; }
+.memory-positive { color: var(--ok); }
+.memory-negative { color: var(--red); }
 .d-list { display: flex; flex-direction: column; gap: 1px; margin-bottom: 16px; }
 .d-list button { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 3px 8px;
                  border-radius: 6px; font: 12.5px/1.6 var(--mono); }

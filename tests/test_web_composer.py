@@ -75,6 +75,35 @@ def test_a_new_session_reveals_the_snake_then_the_tagline_and_respects_reduced_m
     assert not page.exceptions
 
 
+def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(page, monkeypatch):
+    from freehand import memory_native, memory_overlay
+
+    old = {"scope": "lab/gain", "value": "42 percent", "status": "reported", "source": "fixture",
+           "evidence_digest": "sha256:fixture"}
+    current = {**old, "value": "61 percent", "status": "verified"}
+    revision = {"id": "sha256:revision", "staged_at": 0, "parent": "sha256:parent", "claim": current, "before": old,
+                "active": True, "approved": True, "epoch": 3}
+    monkeypatch.setattr(memory_native, "catalog", lambda scope: {
+        "binding": {"model": "local", "digest": "sha256:model"},
+        "more": False, "revisions": [revision] if not scope or scope == old["scope"] else [],
+    })
+    monkeypatch.setattr(memory_overlay, "snapshot", lambda: {
+        "head": "sha256:native", "epoch": 2, "ref": "main", "before": "sha256:previous", "transition": "previous ref",
+        "sites": [{"id": "s0", "module": "layer.0", "changed": 1, "outputs": 3, "tensors": {"c": {}},
+                   "rows": [{"output": 2, "weight_l2": 0.125, "bias_delta": -0.25}]}],
+    })
+    page.eval("$('memory-panel').click()")
+    page.wait_for("Boolean(document.querySelector('.memory-deltas meter'))")
+    assert page.eval("document.querySelector('.memory-value').textContent") == "42 percent → 61 percent"
+    assert page.eval("document.querySelector('.memory-deltas tbody tr').lastChild.textContent") == "-0.25"
+    current["value"] = "63 percent"
+    page.wait_for("document.querySelector('.memory-value b').textContent === '63 percent'")
+    page.eval("document.querySelector('.memory-filter input').value = 'lab/other'; "
+              "document.querySelector('.memory-filter').requestSubmit()")
+    page.wait_for("!document.querySelector('.memory-revision')")
+    assert not page.exceptions
+
+
 def test_a_steer_receipt_does_not_remove_an_earlier_queued_followup(page):
     page.eval("view.waiting = ['later', 'now'].map(text => {"
               "const n=el('div','note queued',text); n.dataset.text=text; log.append(n); return n;})")

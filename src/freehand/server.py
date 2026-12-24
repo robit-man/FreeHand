@@ -942,6 +942,18 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"commands": hub.commands(hub.location(query), hub.controller(sid) if sid else None)})
         elif parts == ["api", "settings"]:
             self.json(hub.settings(hub.location(query)))
+        elif parts == ["api", "memory", "catalog"]:
+            from freehand import memory, memory_native
+            try:
+                self.json(memory_native.catalog(query.get("scope", "")))
+            except memory.MemoryError as exc:
+                raise ApiError(400, str(exc)) from None
+        elif parts == ["api", "memory", "overlay"]:
+            from freehand import memory_overlay
+            try:
+                self.json({"overlay": memory_overlay.snapshot()})
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                raise ApiError(503, str(exc)) from None
         elif parts == ["api", "search"]:
             q = str(query.get("q") or "")[:200]
             self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})

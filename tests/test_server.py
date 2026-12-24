@@ -1059,6 +1059,17 @@ def test_saved_history_search_requires_auth_and_stays_in_the_requested_session(t
         {"file": "log/outputs/t1_c1.txt", "location": "line 1", "text": "archived found <b>literal</b>"}]})
 
 
+def test_memory_inspection_is_authenticated_and_available_without_a_session(client, monkeypatch):
+    from freehand import memory_native, memory_overlay
+
+    monkeypatch.setattr(memory_native, "catalog", lambda scope: {"selected": scope})
+    monkeypatch.setattr(memory_overlay, "snapshot", lambda: {"head": "release"})
+    assert client.request("/api/memory/catalog?scope=lab%2Fgain", token=False)[0] == 403
+    assert client.request("/api/memory/overlay", token=False)[0] == 403
+    assert client.request("/api/memory/catalog?scope=lab%2Fgain") == (200, {"selected": "lab/gain"})
+    assert client.request("/api/memory/overlay") == (200, {"overlay": {"head": "release"}})
+
+
 def test_the_sidebar_search_finds_words_in_a_conversation_not_only_in_names(tmp_path):
     from freehand import server as srv_mod
     srv = FakeResponses([[say("The parser lives in src/zebra_parse.py.")]])

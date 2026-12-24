@@ -616,6 +616,17 @@ model, or `/memory read lab/voltage` to read an approved claim. The adapter runs
 The first proposal can initialize the private catalog for the configured local Ollama model.
 An existing default companion catalog can be opened directly.
 
+Open **Neural Commits** in the browser sidebar or enter `/memory view` in the browser. This panel follows scoped claim
+revisions as they are staged, approved, or rolled back. It shows the active revision, scope epoch, and the recorded
+before and after values. Stock Ollama turns the selected revision into a constrained response using the same model
+digest.
+
+To watch a qualified NC/1 overlay, set `FREEHAND_NEURAL_COMMITS_STORE` to its private store directory before starting
+`freehand web`. Set `FREEHAND_NEURAL_COMMITS_PYTHON` to the research environment's Python with `neural_commits` and
+NumPy installed. The optional `FREEHAND_NEURAL_COMMITS_REF` selects a branch and defaults to `main`. The panel shows
+the effective weight-row L2 change and signed bias change by output index at each affected site. These are overlay
+deltas relative to the previous ref or parent. The base checkpoint stays frozen.
+
 ```sh
 freehand memory status
 freehand memory read lab/voltage --field value
