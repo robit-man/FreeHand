@@ -73,8 +73,11 @@ async function install() {
         run(uv, ["pip", "check", "--no-config", "--python", python(source)], env);
         const version = run(python(source), ["-I", "--version"], env, true);
         const interpreter = source === venv ? fs.realpathSync(python(venv)) : path.basename(source);
+        const inputs = [...wheels, path.join(__dirname, "requirements.txt")];
+        const inputDigests = inputs.map(file => createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
         const name = createHash("sha256").update(
-            [release, process.platform, process.arch, interpreter, version].join("\n")).digest("hex").slice(0, 32);
+            [release, process.platform, process.arch, interpreter, version, ...inputDigests].join("\n")
+        ).digest("hex").slice(0, 32);
         fs.writeFileSync(path.join(source, marker), name + "\n");
         if (fs.existsSync(bundle) && !identity(bundle)) fs.rmSync(bundle, { recursive: true, force: true });
         publish(source, bundle, name);
