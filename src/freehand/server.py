@@ -71,7 +71,9 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
-                 "skills", "login", "settings", "help", "pin", "archive")
+                 "skills", "login", "settings", "help", "pin", "archive",
+                 # parity with the terminal interface: the same names, served by the actions below or client-side
+                 "goal", "memory", "status", "usage", "thinking", "agents", "branch", "fork")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
@@ -1248,6 +1250,85 @@ class Handler(BaseHTTPRequestHandler):
                 return {"state": c.state()}
             if action == "branch":
                 return {"id": c.branch(int(data.get("n", -1))).name}
+            if action == "goal":
+                import dataclasses
+                from freehand import goals
+                gf = goals.GoalFile(c.dir)
+                try:
+                    if not gf.acquire():
+                        raise ApiError(409, "This goal is open in another terminal.")
+                    arg = str(data.get("arg") or "").strip()
+                    name, _, value = arg.partition(" ")
+                    value = value.strip()
+
+                    def summary(goal):
+                        return None if goal is None else {"objective": goal.objective, "status": goal.status,
+                                                          "turns": goal.turns, "budget": goal.budget,
+                                                          "detail": goal.detail}
+
+                    if name not in ("", "status", "clear", "pause", "resume", "budget"):
+                        current = gf.load()
+                        if current and current.status != "complete":
+                            return {"goal": summary(current),
+                                    "message": "This session already has a goal. The person can replace it with /goal clear."}
+                        goal = goals.Goal.start(arg)
+                        gf.save(goal)
+                        message = "Goal started."
+                        try:
+                            c.send(goal.prompt(), [], mode="steer")
+                            message = "Goal started; the session is working toward it."
+                        except Exception:
+                            pass
+                        return {"goal": summary(goal), "message": message}
+                    if arg in ("", "status"):
+                        return {"goal": summary(gf.load()), "message": ""}
+                    current = gf.load()
+                    if current is None:
+                        return {"goal": None, "message": "No goal in this session. /goal OBJECTIVE starts one."}
+                    if arg == "clear":
+                        gf.save(None)
+                        return {"goal": None, "message": "Goal cleared."}
+                    if name == "pause" and not value and current.status == "active":
+                        updated = dataclasses.replace(current, status="paused", detail="Paused by the person.")
+                        gf.save(updated)
+                        return {"goal": summary(updated), "message": "Goal paused."}
+                    if name == "resume" and not value and current.status != "complete":
+                        if current.turns >= current.budget:
+                            return {"goal": summary(current), "message": "Increase the turn budget with /goal budget N first."}
+                        updated = dataclasses.replace(current, status="active", detail="",
+                                                      in_flight=current.in_flight and c.busy)
+                        gf.save(updated)
+                        return {"goal": summary(updated), "message": "Goal resumed."}
+                    if name == "budget" and value:
+                        try:
+                            budget = int(value)
+                        except ValueError:
+                            raise ApiError(400, "/goal budget takes a number.") from None
+                        if budget < 1:
+                            raise ApiError(400, "The turn budget must be at least 1.")
+                        updated = dataclasses.replace(current, budget=budget)
+                        gf.save(updated)
+                        return {"goal": summary(updated), "message": f"Goal budget set to {budget} turns."}
+                    return {"goal": summary(current),
+                            "message": "Usage: /goal OBJECTIVE | status | clear | pause | resume | budget N"}
+                finally:
+                    gf.close()
+            if action == "memory":
+                from freehand import memory
+                try:
+                    result = memory.terminal(str(data.get("arg") or ""), c.agent.cfg)
+                except memory.MemoryError as exc:
+                    raise ApiError(400, str(exc)) from None
+                except Exception as exc:  # the native backend may be absent; say so like the terminal does
+                    raise ApiError(503, f"Local memory is unavailable: {exc}") from None
+                return {"result": result}
+            if action == "agents":
+                from freehand import agents
+                try:
+                    members = agents.Team(c.dir).members()
+                except (OSError, ValueError, KeyError, agents.sqlite3.Error) as exc:
+                    raise ApiError(400, f"Could not open the agent team: {exc}") from None
+                return {"members": members}
             if action == "delete":
                 hub.remove(parts[2])
                 return {"ok": True}

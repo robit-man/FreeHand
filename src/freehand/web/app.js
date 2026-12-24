@@ -4211,6 +4211,67 @@ const runShell = async (text) => {
 };
 
 // What typing "/" offers. Each does its thing here, in the page; nothing of it goes to the model.
+// Terminal-parity commands the page serves itself: /goal, /memory and /agents run through session actions;
+// /status, /usage and /thinking read what the page already holds; /branch and /fork copy the conversation.
+const goalCommand = guard(async (text) => {
+  if (!view.session) return toast("there is no session yet");
+  const arg = String(text || "").replace(/^\s*\/goal\b\s*/, "");
+  const data = await api(at("goal"), { arg });
+  const g = data.goal;
+  toast(g ? `Goal ${g.status} \u00b7 turn ${g.turns}/${g.budget} \u00b7 ${g.objective}` : data.message || "no goal");
+});
+
+const memoryCommand = guard(async (text) => {
+  if (!view.session) return toast("there is no session yet");
+  const arg = String(text || "").replace(/^\s*\/memory\b\s*/, "");
+  const data = await api(at("memory"), { arg });
+  const words = JSON.stringify(data.result);
+  toast(words.length > 480 ? words.slice(0, 480) + "\u2026" : words);
+});
+
+const agentsCommand = guard(async () => {
+  if (!view.session) return toast("there is no session yet");
+  const data = await api(at("agents"));
+  const members = data.members || [];
+  toast(members.length ? members.map((m) => `${m.name} \u00b7 ${m.status} \u00b7 ${m.session}`).join("\n")
+    : "Use /delegate followed by a task to start local agents.");
+});
+
+const statusNotice = guard(async () => {
+  if (!view.session) return toast("there is no session yet");
+  const s = view.state;
+  const window = s.context_window ? Number(s.context_window).toLocaleString() : "?";
+  toast(`Status: ${s.model} \u00b7 effort ${s.reasoning_effort || "default"} \u00b7 ${s.provider}`
+    + ` \u00b7 ${s.service || ""} \u00b7 context ${Number(s.context_tokens || 0).toLocaleString()}/${window}`
+    + ` \u00b7 cost ${s.cost || "\u2014"} \u00b7 model calls ${s.model_calls || 0}`);
+});
+
+const usageNotice = guard(async () => {
+  if (!view.session) return toast("there is no session yet");
+  const s = view.state;
+  toast(`This session: ${s.model_calls || 0} model call${s.model_calls === 1 ? "" : "s"}`
+    + ` \u00b7 in ${Number(s.context_tokens || 0).toLocaleString()} (context) \u00b7 cost ${s.cost || "\u2014"}`);
+});
+
+const thinkingCommand = guard(async () => {
+  const modes = ["titles", "full", "off"];
+  const data = await api("/api/settings");
+  const current = (data.values || {}).show_thinking;
+  const next = modes[(modes.indexOf(current) + 1) % modes.length] || "full";
+  await api("/api/settings", { key: "show_thinking", value: next });
+  toast(`Reasoning summaries: ${next} (the full text is always kept in the transcript)`);
+});
+
+const forkCommand = guard(async () => {
+  if (!view.session) return toast("there is no session yet");
+  const mine = [...log.querySelectorAll(".you")];
+  const last = mine[mine.length - 1];
+  if (!last) return toast("nothing to fork yet: send a message first");
+  const data = await api(at("branch"), { n: Number(last.dataset.n) });
+  toast(`Branched into new session ${data.id}`);
+  await loadOverview();
+});
+
 const COMMANDS = [
   ["/new", "start a new session in this folder", () => clearSession()],
   ["/model", "switch the model", () => pickModelAndEffort()],
@@ -4233,6 +4294,14 @@ const COMMANDS = [
   ["/skills", "the skills a session here is told about", () => openSettings("skills")],
   ["/login", "sign in, or add an API key", () => openSettings("account")],
   ["/settings", "theme, notifications and the rest", () => openSettings("defaults")],
+  ["/goal", "keep working toward an objective \u00b7 /goal pause, resume, clear, or budget N", (text) => goalCommand(text)],
+  ["/memory", "neural-commit memory claims: /memory status, read, propose", (text) => memoryCommand(text)],
+  ["/status", "model, credentials, context and cost of this session", () => statusNotice()],
+  ["/usage", "this session's tokens and cost", () => usageNotice()],
+  ["/thinking", "show the model's reasoning summaries (full) or leave them out", () => thinkingCommand()],
+  ["/agents", "show local workers, their session IDs, and their status", () => agentsCommand()],
+  ["/branch", "copy this conversation into a new session and go on there (also /fork)", () => forkCommand()],
+  ["/fork", "copy this conversation into a new session and go on there (also /branch)", () => forkCommand()],
   ["/help", "keys and commands", () => help()],
 ];
 
@@ -4241,7 +4310,7 @@ const COMMANDS = [
 function runCommand(text) {
   const name = text.split(/\s/)[0];
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](); return "ran"; }
+  if (found) { found[2](text); return "ran"; }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
