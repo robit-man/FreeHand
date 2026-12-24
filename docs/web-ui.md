@@ -12,7 +12,8 @@ add model tools, change messages, or introduce automatic agent workflows.
   until the current turn finishes. When idle, either sends immediately. **Shift-Enter** inserts a new line.
   The shortcuts appear beside the composer. Queued text and images can be taken back before delivery;
   stopping or a failed turn returns unstarted follow-ups to the input.
-- The new-conversation page uses the README's outlined handwritten tagline beneath a large Freehand logo.
+- The new-conversation page shows the golden snake and A100. On a fresh setup, it offers **Ollama**, **vLLM**,
+  then **OpenRouter**. Local presets use the server's available models. OpenRouter starts with Qwen3 Coder.
 
 ## Files and code
 

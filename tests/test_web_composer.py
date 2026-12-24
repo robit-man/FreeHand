@@ -104,6 +104,23 @@ def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(
     assert not page.exceptions
 
 
+def test_model_setup_opens_ollama_vllm_and_openrouter_first(page):
+    page.eval("view.overview.ready = false; log.replaceChildren(welcome())")
+    assert page.eval("[...log.querySelectorAll('.setup-tile')].map(t => t.dataset.service)") == [
+        "ollama", "vllm", "openrouter",
+    ]
+    for service, endpoint in (("ollama", "http://localhost:11434/v1"), ("vllm", "http://localhost:8000/v1")):
+        page.eval(f"document.querySelector('button.setup-tile[data-service={service}]').click()")
+        page.wait_for(f"document.querySelector('#dialog input[aria-label=Address]')?.value === {json.dumps(endpoint)}")
+        page.eval("dialog.close()")
+    page.eval("document.querySelector('button.setup-tile[data-service=openrouter]').click()")
+    page.wait_for("Boolean(document.querySelector('#dialog input[aria-label=\"API key\"]'))")
+    assert page.eval("api('/api/workbench/connections').then(d => "
+                     "d.presets.find(p => p.id === 'openrouter').config.model)") == "qwen/qwen3-coder"
+    page.eval("dialog.close()")
+    assert not page.exceptions
+
+
 def test_a_steer_receipt_does_not_remove_an_earlier_queued_followup(page):
     page.eval("view.waiting = ['later', 'now'].map(text => {"
               "const n=el('div','note queued',text); n.dataset.text=text; log.append(n); return n;})")

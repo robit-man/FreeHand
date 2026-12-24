@@ -1300,9 +1300,10 @@
       let data = await request("connections");
       if (!active(body)) return;
       body.classList.add("models-simple");
-      const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
-        ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
-        ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
+      const preferred = MODEL_SETUP.map(([id]) => id);
+      const ordered = [...preferred.map((id) => data.presets.find((p) => p.id === id)).filter(Boolean),
+        ...data.presets.filter((p) => !preferred.includes(p.id) && p.id !== "custom"),
+        ...data.presets.filter((p) => p.id === "custom")];
       // the service a connection is to; none for a gateway, which routes each model where its name says, whatever
       // the endpoint left beside it
       const serviceOf = (p) => p.config.gateway ? null : data.presets.find((x) => x.name === p.name)
@@ -1335,7 +1336,9 @@
         if (modelsView.open === undefined) {
           const first = current?.credential?.ready ? null : (current || null);
           modelsView.open = first ? first.id : null;
-          if (!data.items.some((p) => p.credential?.ready)) modelsView.adding = modelsView.adding || "pick";
+          if (!data.items.some((p) => p.credential?.ready && modelOf(p))) {
+            modelsView.adding = modelsView.adding || "pick";
+          }
         }
         const nodes = [];
         // what new conversations use, and whether it works yet
@@ -1700,7 +1703,7 @@
           "quiet-btn") : null;
         if (modelsView.adding === "pick") {
           nodes.push(heading(tr("Add a connection", "添加连接"), ...(cancel ? [cancel] : [])),
-            text(tr("Choose the service you have an account with.", "选择你有账户的服务。")));
+            text(tr("Choose a model service.", "选择模型服务。")));
           const grid = el("div", "service-grid");
           for (const preset of ordered) {
             const tile = el("button", "service-tile");
@@ -1708,7 +1711,7 @@
             tile.dataset.service = preset.id;
             const hint = preset.id === "copilot" ? tr("Your Copilot subscription, official SDK", "Copilot 订阅，官方 SDK")
               : preset.id === "chatgpt" ? tr("Your ChatGPT plan, no key", "用 ChatGPT 订阅，无需密钥")
-              : ["ollama", "lmstudio"].includes(preset.id) ? tr("Runs on this computer", "在本机运行")
+              : ["ollama", "lmstudio", "vllm"].includes(preset.id) ? tr("Server endpoint", "服务器端点")
                 : preset.id === "custom" ? tr("Any compatible endpoint", "任意兼容接口")
                   : preset.config.auth === "google" ? tr("Google Cloud sign-in, no key", "Google Cloud 登录，无需密钥")
                     : tr("API key", "API 密钥");
@@ -1785,6 +1788,10 @@
             "本机已有这个服务的密钥，留空即可使用。") : tr(`From your ${name || "service"} account.`,
             `在你的 ${name || "服务"} 账户中获取。`), key));
         }
+        if (preset.id === "vllm") {
+          rows.push(card(tr("API key", "API 密钥"), tr("Optional. Use the key configured on your server.",
+            "可选。使用服务器配置的密钥。"), key));
+        }
         // Vertex AI: no key; requests are signed with the Google Cloud sign-in Google's own tools keep
         if (config.auth === "google") rows.push(card(tr("Google Cloud sign-in", "Google Cloud 登录"),
           preset.signin || tr("Found on this computer; requests are signed with it.", "已在本机找到，请求将用它签名。")));
@@ -1816,12 +1823,13 @@
           if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
             "请填写服务地址。"));
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
+          if (preset.id === "vllm" && key.value.trim()) config.auth = "api_key";
           // a connection to this service that never worked (a new install's own) is finished, not doubled
           const unfinished = preset.id !== "custom" && data.items.find((p) => serviceOf(p)?.id === preset.id
             && !p.credential?.ready);
           // a local server or a custom endpoint has no model anyone could name in advance: it is saved first, and
           // made the default once a model is chosen from what it lists
-          const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
+          const later = asDefault && !config.model && (preset.config.auth === "none" || preset.id === "custom");
           const result = await post("connection", unfinished
             ? { id: unfinished.id, name: unfinished.name, config: { ...unfinished.config, ...config },
               key: key.value.trim() || null, default: asDefault && !later }

@@ -135,6 +135,7 @@ def service_preset(name: str, spec: dict) -> dict:
 def overview() -> dict:
     data = materialize(session.read_settings())
     presets = [service_preset(name, spec) for name, spec in session.SERVICES.items()]
+    next(p for p in presets if p["id"] == "openrouter")["config"]["model"] = "qwen/qwen3-coder"
     items = [{"id": cid, "name": p["name"], "config": p["config"], "credential": credential(p["config"]),
               "default_model": session.DEFAULT_MODELS.get(p["config"].get("provider") or providers.RESPONSES),
               "models": p.get("models") if isinstance(p.get("models"), list) else None}
@@ -147,6 +148,8 @@ def overview() -> dict:
          "auth": "chatgpt"}},
         {"id": "lmstudio", "name": "LM Studio (local)", "config": {"provider": providers.CHAT,
          "api_base": "http://localhost:1234/v1", "auth": "none"}},
+        {"id": "vllm", "name": "vLLM", "config": {"provider": providers.CHAT, "auth": "none",
+         "api_base": "http://localhost:8000/v1", "api_key_env": "VLLM_API_KEY"}},
     ]
     return {"active": data["active_connection"], "items": items, "presets": presets}
 

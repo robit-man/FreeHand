@@ -3255,6 +3255,11 @@ const deleteSession = guard(async (id, title) => {
 });
 
 const NEEDS_MODEL = "Connect a model to send this. Your message stays here until you do.";
+const MODEL_SETUP = [
+  ["ollama", "Ollama", "Run installed models locally"],
+  ["vllm", "vLLM", "Connect to a vLLM server"],
+  ["openrouter", "OpenRouter", "Hosted open models"],
+];
 
 // *still*: the same page drawn again in place (after Settings changed), not a new session arriving: it does not write
 // itself again
@@ -3273,28 +3278,20 @@ function welcome(still = false) {
   if (!ready) {
     // the services as Models offers them, each with its brand; one opens Models on adding it
     const setup = el("div", "setup");
-    setup.append(el("p", "setup-lede", "Pick the service you have an account with to start."));
+    setup.append(el("p", "setup-lede", "Connect to an open model"));
     const tiles = el("div", "setup-tiles");
-    for (const [name, detail, tab] of [
-      ["ChatGPT", "Use your ChatGPT plan", "chatgpt"],
-      ["OpenAI", "API key", "openai"],
-      ["Anthropic", "Claude models", "anthropic"],
-      ["More services", "DeepSeek, OpenRouter, Gemini, Kimi, Qwen…", "more"]]) {
+    for (const [tab, name, detail] of MODEL_SETUP) {
       const tile = el("button", "setup-tile");
       tile.type = "button";
       tile.dataset.service = tab;
-      let mark;
-      if (tab === "more") {
-        mark = el("span", "svc-mark");
-        mark.append(icon("plus"));
-      } else mark = serviceTile(tab, name.slice(0, 1));
+      const mark = serviceTile(tab, name[0].toUpperCase());
       const words = el("span", "words");
       words.append(el("b", "", name), el("span", "", detail));
       tile.append(mark, words, icon("chev"));
       tile.addEventListener("click", () => connect(tab));
       tiles.append(tile);
     }
-    setup.append(tiles, el("p", "setup-note", "Freehand Local talks to the service directly, with your own account or key."));
+    setup.append(tiles);
     box.append(setup);
     return box;
   }

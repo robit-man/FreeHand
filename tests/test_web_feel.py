@@ -186,7 +186,7 @@ def test_chinese_covers_the_settings_pages_and_the_pickers(page):
     ui.click(page, "#settings")
     page.wait_for("Boolean(document.querySelector('#dialog .page-head'))")
     page.eval("document.querySelector('#dialog nav button[data-tab=\"account\"]').click()")
-    page.wait_for("document.querySelector('#dialog .pane').textContent.includes('选择你有账户的服务')")
+    page.wait_for("document.querySelector('#dialog .pane').textContent.includes('选择模型服务')")
     text = page.eval("document.querySelector('#dialog .page-head').textContent + "
                      "document.querySelector('#dialog .pane').textContent")
     for english in ("auth.json in", "Continue with ChatGPT", "Add a key", "API key", "The services", "Service",
@@ -206,9 +206,9 @@ def test_chinese_covers_the_settings_pages_and_the_pickers(page):
     assert page.eval("document.getElementById('hide-side').title").startswith("隐藏侧栏")
     # the first page a new person sees, before any model is connected
     page.eval("view.overview.ready = false; drawHistory([])")
-    page.wait_for("document.querySelector('#log .welcome').textContent.includes('更多服务')")
+    page.wait_for("document.querySelector('#log .welcome').textContent.includes('连接开放模型')")
     text = page.eval("document.querySelector('#log .welcome').textContent")
-    for english in ("Pick the service", "More services", "Use your", "talks to the service"):
+    for english in ("Connect to an open model", "Run installed models", "Connect to a vLLM server", "Hosted open models"):
         assert english not in text, english
 
 
