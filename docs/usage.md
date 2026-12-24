@@ -639,3 +639,30 @@ The scope ID is explicit. Read returns the selected fields and their active revi
 `/memory approve CANDIDATE RECEIPT.json` from the terminal interface after independent review,
 or `/memory rollback SCOPE ANCESTOR EPOCH` to restore an approved ancestor.
 For a separate loopback service, set `FREEHAND_MEMORY_CONNECTION` to its private connection file.
+
+### Native behavior transfer
+
+Freehand can record decision and outcome references for any provider when the
+transfer-capable bridge is installed. The conversation and tool results stay in
+Freehand's private session and trace directories. Run `freehand memory transfer`
+or open **Neural Commits** in the web interface to see this activity.
+Set `FREEHAND_NEURAL_TRANSFER=off` to disable capture and native transfer.
+
+Native application requires a separately installed, compatible local
+[Neural Commits runtime](https://github.com/robit-man/neural-commits). The
+runtime uses an independently approved registry. Freehand checks the exact
+binding before sending a matching ordinary chat turn to it.
+
+In the Freehand home, keep `neural-transfer.json` owner-readable only. Set
+`source` to the selected local chat API base, `origin` to the native runtime's
+loopback origin, `model` to the matching chat model alias, and `binding` to
+the fingerprint reported by `/v1/neural-commits/capabilities`. Inspect
+`freehand memory transfer` for the local applicability scope. Eligible native
+turns retain the selected model and standard tools, with runtime-confirmed
+revision IDs recorded outside the conversation. Providers without a native
+runtime continue to supply observations through ordinary Freehand usage.
+
+To build a development tarball with a local bridge commit, pass
+`--bridge-source /path/to/neural-commits-bridge --bridge-commit FULL_SHA` to
+`scripts/build-npm.py`. The public release procedure uses the released bridge
+pin in that script.

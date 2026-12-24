@@ -624,12 +624,17 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
                     ctype = resp.headers.get("Content-Type") or ""
                     if "event-stream" in ctype or (body.get("stream") and "json" not in ctype):
                         try:
-                            return read_stream(resp)
+                            result = read_stream(resp)
                         except StreamFailure as exc:
                             if exc.retry_after is None:
                                 exc.retry_after = _retry_after(resp.headers)
                             raise
-                    return json.loads(resp.read().decode("utf-8"))
+                    else:
+                        result = json.loads(resp.read().decode("utf-8"))
+                    if "X-Neural-Transfer-Context" in headers and getattr(agent, "transfer_received", None):
+                        if revision := resp.headers.get("X-Neural-Transfer-Applied"):
+                            agent.transfer_received(revision)
+                    return result
                 finally:
                     agent._resp = None
     except urllib.error.HTTPError as exc:
@@ -999,6 +1004,8 @@ class Chat:
             scope = workflow_scope(api_base)
             if scope:
                 headers["X-FreeHand-Workflow-Scope"] = scope
+        if api_base == getattr(agent, "transfer_origin", None) and not getattr(agent, "_compacting", False):
+            headers["X-Neural-Transfer-Context"] = agent.transfer_context
         url = api_base.rstrip("/") + "/chat/completions"
         body = self.body(agent)
         prefill = getattr(agent, "prefill_listener", None)

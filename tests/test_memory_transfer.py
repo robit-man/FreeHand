@@ -1,0 +1,84 @@
+"""Freehand host checks for an optional, deliberately configured local transfer binding."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from freehand import memory_transfer
+
+transfer = pytest.importorskip("neural_commits_bridge.transfer")
+
+
+def agent(tmp_path):
+    journal = []
+    source = "http://127.0.0.1:11434/v1"
+    return SimpleNamespace(
+        cfg=dict(provider="openai-chat", api_base=source, model="qwen", auth="none"),
+        h=tmp_path / "20261224-142550-example", provider=SimpleNamespace(name="openai-chat"),
+        items=[{"role": "user", "content": "<context>secret context here</context>Build the dashboard"}],
+        meta={"turn": 3}, _req=8, journal=lambda kind, **data: journal.append((kind, data)), recorded=journal,
+    )
+
+
+def test_passive_capture_links_private_host_trace(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    example = agent(tmp_path)
+    with memory_transfer.turn(example):
+        assert getattr(example, "transfer_origin", None) is None
+        example.transfer_record("decision", "observed")
+        example.transfer_record("outcome", "done")
+    runs = memory_transfer.inspect()["runs"]
+    assert [row["kind"] for row in runs] == ["outcome", "decision"]
+    assert all(row["session"] == example.h.name and row["request"] == 8 for row in runs)
+    keys = example.recorded[0][1]["observation"]["features"]
+    assert transfer.features("Build the dashboard") == keys
+    assert not any("features" in row for row in runs)
+
+
+def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    example = agent(tmp_path)
+    path = Path(tmp_path) / memory_transfer.PROFILE_NAME
+    origin, binding = "http://127.0.0.1:58010", sha256(b"pinned identity").hexdigest()
+    path.write_text(json.dumps({"source": example.cfg["api_base"], "model": "qwen",
+                                "origin": origin, "binding": binding}))
+    path.chmod(0o600)
+    revision = sha256(b"native revision").hexdigest()
+    key, = transfer.features("dashboard")
+    row = {"scope": memory_transfer.scope(), "requires": [[key]], "excludes": [], "revision": revision,
+           "site": "model.layers.14.mlp.down_proj", "width": 16, "peaks": [{"channel": 2, "delta": 0.03}]}
+    monkeypatch.setattr(transfer.RuntimeClient, "capabilities",
+                        lambda client: {"context": 8192, "tools": True, "lessons": [row]})
+    original = example.cfg
+    with memory_transfer.turn(example):
+        assert example.cfg["api_base"] == origin + "/v1"
+        assert memory_transfer.inspect()["runs"] == []
+        example.transfer_received("bad")
+        assert memory_transfer.inspect()["runs"] == []
+        example.transfer_received(revision)
+        applied, = memory_transfer.inspect()["runs"]
+        assert applied["revision"] == revision
+        assert applied["activation"]["peaks"] == row["peaks"]
+    assert example.cfg is original
+    assert example.transfer_origin is None
+
+    path.chmod(0o644)
+    with memory_transfer.turn(example):
+        assert example.cfg is original
+        assert example.transfer_origin is None
+
+
+def test_large_file_feature_is_derived_from_local_metadata(tmp_path):
+    (tmp_path / "small.json").write_bytes(b"[]" * 5)
+    (tmp_path / "large.json").write_bytes(b"[]" * 60)
+    (tmp_path / "outside.json").symlink_to(tmp_path.parent / "outside")
+    config = {"workdir": str(tmp_path), "tool_output_max_chars": 40}
+    facts = memory_transfer._facts(config, "Read large.json.")
+    assert facts == ("referenced-file-over-tool-budget",)
+    assert memory_transfer._facts(config, "Read small.json and outside.json") == ()
+    claimed = transfer.features("host:referenced-file-over-tool-budget")
+    trusted = transfer.features("", facts=facts)
+    assert not set(claimed).intersection(trusted)

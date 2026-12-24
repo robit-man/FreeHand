@@ -76,6 +76,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
                         help="use an existing loopback companion connection")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="check the local memory adapter and its model binding")
+    commands.add_parser("transfer", help="inspect observed decisions and native applications")
     init = commands.add_parser("init", help="bind built-in memory to an installed local Ollama model")
     init.add_argument("--model", help="defaults to the current local model")
     read = commands.add_parser("read", help="read a published claim by its exact scope ID")
@@ -125,7 +126,12 @@ def run(args: argparse.Namespace) -> int:
             return call(args.connection, endpoint, payload)
 
     try:
-        if args.command == "status":
+        if args.command == "transfer":
+            if args.connection is not None:
+                raise MemoryError("Inspect native transfer from the local Freehand host.")
+            from freehand.memory_transfer import inspect
+            result = inspect()
+        elif args.command == "status":
             result = access("/health")
             if result.get("protocol") != PROTOCOL:
                 raise MemoryError("The local service returned a different protocol.")
@@ -152,6 +158,9 @@ def terminal(command, config):
 
     try:
         action, *parts = shlex.split(command) or ["status"]
+        if action == "transfer" and not parts:
+            from freehand.memory_transfer import inspect
+            return inspect()
         if action in ("init", "status") and not parts:
             return access("/init" if action == "init" else "/health", config=config)
         if action == "read" and parts:
@@ -167,5 +176,5 @@ def terminal(command, config):
             return access("/rollback", dict(scope=parts[0], target=parts[1], epoch=int(parts[2])), config=config)
     except (ValueError, OSError) as error:
         raise MemoryError("Could not read the operation arguments or file.") from error
-    raise MemoryError("Use /memory status, init, read SCOPE [value status], propose FILE, approve ID RECEIPT, "
+    raise MemoryError("Use /memory status, transfer, init, read SCOPE [value status], propose FILE, approve ID RECEIPT, "
                       "or rollback SCOPE ID EPOCH.")

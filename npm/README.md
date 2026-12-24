@@ -64,3 +64,13 @@ Start Freehand normally and use `/memory` or `freehand memory status` to see the
 Registered local workflow providers receive a project scope on inference requests. Both terminal and headless
 sessions emit the scope with their turn-completion hook so a workflow verifier can check the result.
 [Workflow registration](https://github.com/robit-man/FreeHand/blob/main/docs/config.md#commands-trust-and-hooks)
+
+
+## Neural Commits behavior transfer
+
+Use `freehand memory transfer` or the **Neural Commits** web drawer to
+inspect captured decisions, outcomes, and runtime-confirmed applications.
+Transfer-capable bridge builds capture locally for all configured providers.
+Native application additionally uses a separately installed compatible runtime
+with an independently approved revision. See the
+[Freehand usage guide](https://github.com/robit-man/FreeHand/blob/main/docs/usage.md#native-behavior-transfer).

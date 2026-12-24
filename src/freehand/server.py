@@ -962,6 +962,9 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "memory", "benchmarks"]:
             from freehand import memory_benchmarks
             self.json(memory_benchmarks.catalog())
+        elif parts == ["api", "memory", "transfer"]:
+            from freehand import memory_transfer
+            self.json(memory_transfer.inspect(session_id=query.get("session") or None))
         elif parts == ["api", "memory", "activity"]:
             from freehand import memory_activity
             self.json({"runs": memory_activity.recent()})

@@ -1109,9 +1109,11 @@ def test_memory_inspection_is_authenticated_and_available_without_a_session(clie
     assert client.request("/api/memory/overlay", token=False)[0] == 403
     assert client.request("/api/memory/benchmarks", token=False)[0] == 403
     assert client.request("/api/memory/activity", token=False)[0] == 403
+    assert client.request("/api/memory/transfer", token=False)[0] == 403
     assert client.request("/api/memory/catalog?scope=lab%2Fgain") == (200, {"selected": "lab/gain"})
     assert client.request("/api/memory/overlay") == (200, {"overlay": {"head": "release"}})
     assert client.request("/api/memory/benchmarks") == (200, {"reports": [], "skipped": 0})
+    assert client.request("/api/memory/transfer")[0] == 200
 
 
 def test_the_sidebar_search_finds_words_in_a_conversation_not_only_in_names(tmp_path):

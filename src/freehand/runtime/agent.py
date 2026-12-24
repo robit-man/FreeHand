@@ -1350,6 +1350,9 @@ class Agent:
                 if self._response_started:
                     raise StreamInterrupted(_connection_problem(exc)) from None
                 local = refused_here(exc, self.cfg.get("api_base"))
+                fallback = getattr(self, "transfer_fallback", None)
+                if local and fallback is not None and fallback():
+                    return self._send_request(token, kind)
                 if local and attempt >= LOCAL_REFUSED_TRIES - 1:
                     raise self._gave_up(exc, local=True) from None
                 if attempt == limit:
@@ -1517,6 +1520,8 @@ class Agent:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
         `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
         self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
+        if getattr(self, "transfer_record", None) is not None:
+            self.transfer_record("decision", "observed")
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
@@ -1902,12 +1907,22 @@ class Agent:
         started = time.monotonic()
         start_turn = self.meta["turn"]
         status = "error"
+        if __package__ == "freehand.runtime":
+            from freehand.memory_transfer import turn
+            context = turn(self)
+        else:
+            context = contextlib.nullcontext()
         try:
-            status, summary = self.run_turn(interactive, checkpoint=checkpoint)
-            return status, summary
-        except (Cancelled, KeyboardInterrupt):
-            status = "interrupted"
-            raise
+            with context:
+                try:
+                    status, summary = self.run_turn(interactive, checkpoint=checkpoint)
+                    return status, summary
+                except (Cancelled, KeyboardInterrupt):
+                    status = "interrupted"
+                    raise
+                finally:
+                    if getattr(self, "transfer_record", None) is not None:
+                        self.transfer_record("outcome", status)
         finally:
             # Record the outcome observed by the harness. Independent verification can cite the original journal.
             try:

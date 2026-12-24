@@ -221,6 +221,31 @@
       el("p", "lede", "Recorded from session journals. Commit approval requires verified outcomes."), list);
   }
 
+  function transferHistory(target, { runs }) {
+    target.replaceChildren();
+    if (!runs.length) return;
+    const timeline = el("ol", "memory-timeline");
+    for (const run of runs) {
+      const row = el("li", "memory-run");
+      const header = el("header", "memory-row");
+      const action = el("button", "link", "Open session");
+      action.type = "button";
+      action.addEventListener("click", guard(() => openSession(run.session)));
+      const label = { decision: "Decision observed", outcome: "Run " + run.status, application: "Revision applied" };
+      header.append(el("strong", "", label[run.kind] || run.kind), action);
+      row.append(header, el("p", "lede", `${run.model} · turn ${run.turn}`));
+      if (run.revision) row.append(el("code", "memory-details", run.revision));
+      if (run.activation) {
+        const { site, peaks, width } = run.activation;
+        const channels = el("ul", "memory-details");
+        channels.append(...peaks.map(({ channel, delta }) => el("li", "", `Channel ${channel} · ${delta.toPrecision(4)}`)));
+        row.append(benchmarkDetails(site + ` · ${width} channels`, channels));
+      }
+      timeline.append(row);
+    }
+    target.append(el("h3", "", "Behavior transfer"), timeline);
+  }
+
   function open() {
     const refresh = el("button", "icon");
     refresh.type = "button";
@@ -229,6 +254,7 @@
     const board = el("div", "memory-panel");
     const benchmarks = el("div", "memory-content memory-benchmarks");
     const activity = el("div", "memory-content memory-activity");
+    const transfer = el("div", "memory-content");
     const support = el("div", "memory-content");
     const overlay = el("div", "memory-content");
     const catalog = el("div", "memory-content");
@@ -240,7 +266,7 @@
     field.setAttribute("aria-label", field.placeholder);
     const filter = el("button", "btn", "Filter");
     search.append(field, filter);
-    board.append(benchmarks, activity, el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
+    board.append(benchmarks, activity, transfer, el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
                  el("h3", "", "Claim revisions"), search, catalog);
     openDrawer("memory", "Neural Commits", [refresh], [board]);
     let scope = "", generation = 0, timer;
@@ -260,11 +286,12 @@
       const stamp = ++generation;
       const params = new URLSearchParams({ scope });
       if (view.session) params.set("session", view.session);
-      const records = Promise.allSettled([api("/api/memory/benchmarks"), api("/api/memory/activity")])
-        .then(([results, runs]) => {
+      const records = Promise.allSettled([api("/api/memory/benchmarks"), api("/api/memory/activity"),
+        api("/api/memory/transfer")]).then(([results, runs, transfers]) => {
           if (!active() || stamp !== generation) return;
           render(benchmarks, results, benchmarkHistory);
           render(activity, runs, activityHistory);
+          render(transfer, transfers, transferHistory);
         });
       const [claims, state] = await Promise.allSettled([
         api(`/api/memory/catalog?${params}`), api("/api/memory/overlay"),

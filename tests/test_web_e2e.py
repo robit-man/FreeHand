@@ -1170,3 +1170,22 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_neural_transfer_shows_observed_web_turn(tmp_path, isolated_home, chrome_page):
+    pytest.importorskip("neural_commits_bridge.transfer")
+    srv = FakeResponses([[say("The observed reply")]])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    try:
+        _type(chrome_page, "Check the dashboard")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("view.state && !view.state.busy && document.body.innerText.includes('The observed reply')")
+        chrome_page.eval("document.querySelector('#memory-panel').click()")
+        chrome_page.wait_for("document.querySelector('.memory-panel')?.innerText.includes('Decision observed')")
+        assert chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Run replied')")
+        assert not chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Revision applied')")
+        assert not chrome_page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()

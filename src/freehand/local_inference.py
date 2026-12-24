@@ -900,7 +900,7 @@ def supervise(command: list[str]) -> int:
 def accelerated(agent: Any) -> Iterator[None]:
     """Use a temporary endpoint for a whole agent turn, including its tool and compaction calls."""
     cfg = agent.cfg
-    if (not session.uses_ollama(cfg) or not cfg.get("model") or cfg.get("auth") != "none" or fcntl is None
+    if (getattr(agent, "transfer_origin", None) or not session.uses_ollama(cfg) or not cfg.get("model") or cfg.get("auth") != "none" or fcntl is None
             or os.environ.get("FREEHAND_LOCAL_INFERENCE", cfg.get("local_inference", "auto")) != "auto"
             or (cfg.get("request_extra") or {}).get("model")):
         yield

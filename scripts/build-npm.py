@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,17 +20,28 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, default=root / "dist")
-    out = parser.parse_args().out_dir.resolve()
+    parser.add_argument("--bridge-source", type=Path, help="local git repository for an integration build")
+    parser.add_argument("--bridge-commit", help="exact local bridge revision for an integration build")
+    args = parser.parse_args()
+    if bool(args.bridge_source) != bool(args.bridge_commit) or (
+            args.bridge_commit and not re.fullmatch(r"[a-f0-9]{40}", args.bridge_commit)):
+        parser.error("--bridge-source and a full --bridge-commit must be provided together")
+    out = args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as dependency:
         package = Path(tmp)
         subprocess.run(["uv", "build", "--wheel", "--out-dir", str(package)], cwd=root, check=True)
         wheel, = package.glob("freehand_ai-*.whl")
-        subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", MEMORY_TAG,
-                        MEMORY_REPO, dependency], cwd=root, check=True)
+        if args.bridge_source is not None:
+            subprocess.run(["git", "clone", "--quiet", "--no-checkout", str(args.bridge_source.resolve()),
+                            dependency], cwd=root, check=True)
+            subprocess.run(["git", "checkout", "--quiet", "--detach", args.bridge_commit], cwd=dependency, check=True)
+        else:
+            subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", MEMORY_TAG,
+                            MEMORY_REPO, dependency], cwd=root, check=True)
         actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dependency, text=True).strip()
-        if actual != MEMORY_COMMIT:
+        if actual != (args.bridge_commit or MEMORY_COMMIT):
             raise RuntimeError("The pinned Neural Commits source revision differs.")
         subprocess.run(["uv", "build", "--wheel", "--out-dir", str(package)], cwd=dependency, check=True)
         adapter, = package.glob("neural_commits_bridge-*.whl")
