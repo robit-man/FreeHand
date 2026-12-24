@@ -13,7 +13,8 @@ add model tools, change messages, or introduce automatic agent workflows.
   The shortcuts appear beside the composer. Queued text and images can be taken back before delivery;
   stopping or a failed turn returns unstarted follow-ups to the input.
 - The new-conversation page shows the golden snake and A100. On a fresh setup, it offers **Ollama**, **vLLM**,
-  then **OpenRouter**. Local presets use the server's available models. OpenRouter starts with Qwen3 Coder.
+  then **OpenRouter**. **Connect to an open model** opens the full provider picker. Local presets use the server's
+  available models, and OpenRouter starts with Qwen3 Coder.
 
 ## Files and code
 

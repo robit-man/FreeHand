@@ -3276,15 +3276,15 @@ function welcome(still = false) {
   const ready = !view.overview || view.overview.ready;
   if (ready && $("notice").querySelector("[data-needs-model]")) notice("");   // connected: said and done
   if (!ready) {
-    // the services as Models offers them, each with its brand; one opens Models on adding it
     const setup = el("div", "setup");
-    setup.append(el("p", "setup-lede", "Connect to an open model"));
+    setup.append(el("p", "setup-lede", "Choose a model connection"));
     const tiles = el("div", "setup-tiles");
-    for (const [tab, name, detail] of MODEL_SETUP) {
+    for (const [tab, name, detail] of [...MODEL_SETUP, ["more", "Connect to an open model", "Other providers"]]) {
       const tile = el("button", "setup-tile");
       tile.type = "button";
       tile.dataset.service = tab;
-      const mark = serviceTile(tab, name[0].toUpperCase());
+      const mark = tab === "more" ? el("span", "svc-mark") : serviceTile(tab, name[0].toUpperCase());
+      if (tab === "more") mark.append(icon("plus"));
       const words = el("span", "words");
       words.append(el("b", "", name), el("span", "", detail));
       tile.append(mark, words, icon("chev"));

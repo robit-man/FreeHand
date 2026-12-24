@@ -106,10 +106,10 @@ def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(
     assert not page.exceptions
 
 
-def test_model_setup_opens_ollama_vllm_and_openrouter_first(page):
+def test_model_setup_offers_three_presets_and_a_picker_with_every_provider(page):
     page.eval("view.overview.ready = false; log.replaceChildren(welcome())")
     assert page.eval("[...log.querySelectorAll('.setup-tile')].map(t => t.dataset.service)") == [
-        "ollama", "vllm", "openrouter",
+        "ollama", "vllm", "openrouter", "more",
     ]
     for service, endpoint in (("ollama", "http://localhost:11434/v1"), ("vllm", "http://localhost:8000/v1")):
         page.eval(f"document.querySelector('button.setup-tile[data-service={service}]').click()")
@@ -119,6 +119,12 @@ def test_model_setup_opens_ollama_vllm_and_openrouter_first(page):
     page.wait_for("Boolean(document.querySelector('#dialog input[aria-label=\"API key\"]'))")
     assert page.eval("api('/api/workbench/connections').then(d => "
                      "d.presets.find(p => p.id === 'openrouter').config.model)") == "qwen/qwen3-coder"
+    page.eval("dialog.close()")
+    page.eval("document.querySelector('button.setup-tile[data-service=more]').click()")
+    page.wait_for("Boolean(document.querySelector('#dialog .service-grid'))")
+    services = page.eval("[...document.querySelectorAll('#dialog .service-tile')].map(t => t.dataset.service)")
+    assert services[:3] == ["ollama", "vllm", "openrouter"]
+    assert sorted(services) == page.eval("api('/api/workbench/connections').then(d => d.presets.map(p => p.id).sort())")
     page.eval("dialog.close()")
     assert not page.exceptions
 
