@@ -36,10 +36,86 @@ class AccelerationConflict(Unavailable):
     """An existing copy cannot safely be used or duplicated."""
 
 
-def server_binary() -> str | None:
+# GGUF architectures the stock accelerated llama.cpp build predates, mapped to the conventional
+# backend cache directory under ~/.cache (<dir>/build/bin/llama-server). Resolution order:
+# FREEHAND_LLAMA_SERVER override -> the arch-hinted build (auto-injected from a backend package on
+# first use) -> the stock a100 cache build -> PATH. The table is the general seam: a future
+# architecture needs only a hint entry and a matching package, no further code changes.
+ARCH_BACKEND_HINTS = {"dory2": "llama.cpp-dory"}
+
+
+def _binary_knows_arch(binary: str, arch: str) -> bool:
+    """Probe a llama.cpp build (the shim plus its adjacent llama backend library) for an architecture."""
+    if not arch:
+        return True
+    needle = arch.encode()
+    for path in (Path(binary), *sorted(Path(binary).parent.glob("libllama.so*"))[:2]):
+        try:
+            if needle in path.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _find_backend_package() -> Path | None:
+    """Locate a backend package: the FREEHAND_BACKEND_PACKAGE override or the conventional cache directory."""
+    env = os.environ.get("FREEHAND_BACKEND_PACKAGE")
+    if env:
+        path = Path(os.path.expanduser(env))
+        if path.is_dir() and (path / "payload").is_dir():
+            return path
+        if path.is_file():
+            return path
+    directory = Path.home() / ".cache" / "freehand-backends"
+    if directory.is_dir():
+        for entry in sorted(directory.iterdir()):
+            if entry.name.endswith(".tar.gz"):
+                return entry
+    return None
+
+
+def _ensure_arch_backend(hint: str, arch: str) -> str | None:
+    """Resolve the llama.cpp build that knows *arch*, auto-injecting it from a backend package."""
+    binary = Path.home() / ".cache" / hint / "build" / "bin" / "llama-server"
+    if binary.is_file() and _binary_knows_arch(binary, arch):
+        return str(binary)
+    package = _find_backend_package()
+    if package is None:
+        return str(binary) if binary.is_file() else None
+    sources: list[Path] = []
+    with contextlib.ExitStack() as stack:
+        if package.is_dir():
+            payload = package / "payload"
+            sources = [f for f in payload.iterdir() if f.is_file()] if payload.is_dir() else []
+        else:
+            import tarfile
+            import tempfile
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            with tarfile.open(package, "r:gz") as archive:
+                members = [m for m in archive.getmembers()
+                           if m.isfile() and (m.name == "payload/llama-server" or
+                                              (m.name.startswith("payload/") and ".so" in Path(m.name).name
+                                               and m.name.count("/") == 1))]
+                archive.extractall(tmp, members=members, filter="tar")
+            sources = [f for f in (tmp / "payload").glob("*") if f.is_file()]
+        if not sources:
+            return str(binary) if binary.is_file() else None
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        for source in sources:
+            shutil.copy2(source, binary.parent / source.name)
+    return str(binary) if binary.is_file() and _binary_knows_arch(binary, arch) else None
+
+
+def server_binary(arch: str = "") -> str | None:
     configured = os.environ.get("FREEHAND_LLAMA_SERVER")
     if configured:
         return shutil.which(os.path.expanduser(configured))
+    hint = ARCH_BACKEND_HINTS.get(arch)
+    if hint:
+        backend = _ensure_arch_backend(hint, arch)
+        if backend:
+            return backend
     cached = Path.home() / ".cache/llama.cpp-a100/build/bin/llama-server"
     return shutil.which("llama-server") or shutil.which(str(cached))
 
@@ -471,7 +547,16 @@ def accelerated(agent: Any) -> Iterator[None]:
     if workflow_scope is not None and workflow_scope(cfg["api_base"]):
         yield
         return
-    binary = server_binary()
+    model = str(cfg["model"])
+    binary = None
+    files: list[Path] = []
+    info: dict = {}
+    try:
+        files, info = model_files(model)
+        binary = server_binary(str(info.get("general.architecture") or ""))
+    except (Unavailable, OSError, http.client.HTTPException, ValueError, KeyError, TypeError,
+            AttributeError) as exc:
+        report(agent, f"Accelerated local inference unavailable ({exc}); using Ollama.", warning=True)
     if not binary:
         yield
         return
@@ -480,9 +565,11 @@ def accelerated(agent: Any) -> Iterator[None]:
     locks = contextlib.ExitStack()
     try:
         try:
-            model = str(cfg["model"])
             help_text = server_help(binary)
-            files, info = model_files(model)
+            arch = str(info.get("general.architecture") or "")
+            if ARCH_BACKEND_HINTS.get(arch) and not _binary_knows_arch(binary, arch):
+                raise Unavailable(f"{arch} needs a llama.cpp backend newer than the stock build; "
+                                 "install a backend package or set FREEHAND_LLAMA_SERVER")
             locks.enter_context(model_lock(agent, files[0]))
             discovered = discovery()
             status = broker_status()

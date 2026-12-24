@@ -78,7 +78,7 @@ def launch(tmp_path, monkeypatch):
                             _sleep=lambda seconds: None)
     weights = tmp_path / "weights"
     weights.touch()
-    monkeypatch.setattr(fast, "server_binary", lambda: "/test/llama-server")
+    monkeypatch.setattr(fast, "server_binary", lambda arch="": "/test/llama-server")
     monkeypatch.setattr(fast, "server_help", lambda binary: "--lazy-mode")
     monkeypatch.setattr(fast, "model_files", lambda selected: ([weights], {"general.architecture": "any"}))
 
@@ -342,3 +342,76 @@ def test_shared_worker_pins_fitted_context_and_disables_unbounded_fit(monkeypatc
     assert contexts[0] == 1048576 and contexts[-1] < contexts[0]
     assert args[args.index("-c") + 1] == str(contexts[-1]) and args[args.index("--fit") + 1] == "off"
     assert executed
+
+
+def _fake_build(directory, arch="dory2"):
+    """A minimal llama.cpp-style build layout carrying the architecture marker."""
+    bin_dir = directory / "build" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    marker = f"\x00{arch}\x00".encode()
+    (bin_dir / "llama-server").write_bytes(b"\x7fELF fake shim" + marker)
+    (bin_dir / "libllama.so.1.1.0").write_bytes(b"fake llama backend" + marker)
+    (bin_dir / "llama-server").chmod(0o755)
+    return bin_dir / "llama-server"
+
+
+def _backend_package_tarball(directory, arch="dory2"):
+    import io
+    import tarfile
+    directory.mkdir(parents=True, exist_ok=True)
+    pkg = directory / "test-backend.tar.gz"
+    marker = f"\x00{arch}\x00".encode()
+
+    def add(tar, name, data, mode=0o644):
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        info.mode = mode
+        tar.addfile(info, io.BytesIO(data))
+
+    with tarfile.open(pkg, "w:gz") as tar:
+        add(tar, "payload/llama-server", b"\x7fELF fake shim" + marker, mode=0o755)
+        add(tar, "payload/libllama.so.1.1.0", b"fake llama backend" + marker)
+        add(tar, "payload/cuda_v12/libggml-cuda.so", b"fake cuda backend" + marker)
+        add(tar, "payload/README.md", b"ignored non-binary")
+    return pkg
+
+
+def test_binary_knows_arch_probes_adjacent_backend_lib(tmp_path):
+    binary = tmp_path / "llama-server"
+    binary.write_bytes(b"shim without a marker")
+    assert not fast._binary_knows_arch(str(binary), "dory2")
+    assert fast._binary_knows_arch(str(binary), "")
+    (tmp_path / "libllama.so.1.1.0").write_bytes(b"backend" + b"\x00dory2\x00")
+    assert fast._binary_knows_arch(str(binary), "dory2")
+
+
+def test_server_binary_prefers_the_arch_hinted_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(fast.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("FREEHAND_LLAMA_SERVER", raising=False)
+    monkeypatch.delenv("FREEHAND_BACKEND_PACKAGE", raising=False)
+    hinted = _fake_build(tmp_path / ".cache" / "llama.cpp-dory")
+    assert fast.server_binary("dory2") == str(hinted)
+    # An unhinted architecture keeps the historical stock resolution.
+    assert fast.server_binary("qwen35") is None
+
+
+def test_server_binary_auto_injects_from_a_backend_package(tmp_path, monkeypatch):
+    monkeypatch.setattr(fast.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("FREEHAND_LLAMA_SERVER", raising=False)
+    monkeypatch.delenv("FREEHAND_BACKEND_PACKAGE", raising=False)
+    _backend_package_tarball(tmp_path / ".cache" / "freehand-backends")
+    binary = fast.server_binary("dory2")
+    assert binary is not None
+    assert binary.endswith(str(tmp_path / ".cache/llama.cpp-dory/build/bin/llama-server"))
+    assert fast._binary_knows_arch(binary, "dory2")
+    # The injection is one-shot: later resolutions hit the conventional cache, not the package.
+    assert fast.server_binary("dory2") == binary
+
+
+def test_server_binary_honors_the_explicit_override_for_any_arch(tmp_path, monkeypatch):
+    monkeypatch.setattr(fast.Path, "home", lambda: tmp_path)
+    override = tmp_path / "my-server"
+    override.write_bytes(b"binary")
+    override.chmod(0o755)
+    monkeypatch.setenv("FREEHAND_LLAMA_SERVER", str(override))
+    assert fast.server_binary("dory2") == str(override)
