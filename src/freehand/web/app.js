@@ -6461,6 +6461,7 @@ window.addEventListener("hashchange", () => {
 
 (async function start() {
   const initialLoad = sessionLoad;
+  const memory = new URLSearchParams(location.search).get("panel") === "memory";
   const wanted = location.hash.slice(1) || recall("freehand.lastSession", "");             // read now: a first message sent meanwhile sets the hash too
   try {
     // the folder last looked at (a server kept in the background was started in some other one)
@@ -6471,6 +6472,7 @@ window.addEventListener("hashchange", () => {
     if (sessionLoad !== initialLoad || view.session) {
       // Navigation may still be loading; startup must not cancel the person's selection.
     } else if (wanted) await openSession(wanted).catch(missing); else clearSession(true);
+    if (memory && !view.drawer) window.freehandMemoryPanel?.open();
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
     const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;
     if (view.notify === undefined) view.notify = initialNotify;

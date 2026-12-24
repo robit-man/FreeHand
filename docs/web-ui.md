@@ -36,6 +36,18 @@ add model tools, change messages, or introduce automatic agent workflows.
 
 ## Navigation and panels
 
+- **Neural Commits** in the sidebar, or `/memory`, opens capabilities, revisions and learned overlay changes.
+  Completed benchmark reports appear automatically while the drawer is open. Expand the category results, learned
+  output changes and revision details to inspect the run. The same drawer opens directly at `/?panel=memory`.
+  A benchmark runner can atomically write a UTF-8 JSON report to `$FREEHAND_HOME/neural-benchmarks/`
+  (default `~/.freehand/neural-benchmarks/`). Name reports with a date prefix so the latest 20 are found.
+  Report schema `freehand-neural-benchmark/v1` includes `title`, `model`, `scope`, a SHA-256 `revision`,
+  `finished_at` in epoch milliseconds, `cold_cache`, `processes` and `runs`. Each run has `label`, `total`,
+  `frozen` and `active` counts. Optional `breakdown`, `controls` and `rollback` use the same rows. Control and
+  rollback rows also have an `exact` flag for score parity. Optional `site` and `outputs` identify the learned
+  score hook and its per-output `label`, `weight_l2` and `bias_delta`. Reports are available to the signed-in
+  local Web UI without a model connection.
+
 - The sidebar starts with **New conversation**, **Search** (Cmd/Ctrl-K), and **Activity**, which counts the
   conversations working or finished since you looked and opens the list of them. Below come **Pinned** (every pinned
   conversation, from any project, once there is one), **Conversations** and **Projects**. Their headings stay in

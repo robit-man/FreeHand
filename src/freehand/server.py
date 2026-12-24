@@ -959,6 +959,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"overlay": memory_overlay.snapshot()})
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 raise ApiError(503, str(exc)) from None
+        elif parts == ["api", "memory", "benchmarks"]:
+            from freehand import memory_benchmarks
+            self.json(memory_benchmarks.catalog())
         elif parts == ["api", "search"]:
             q = str(query.get("q") or "")[:200]
             self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})

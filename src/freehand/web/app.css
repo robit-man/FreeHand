@@ -745,6 +745,20 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .memory-magnitude meter { display: block; width: 100%; min-width: 20px; height: 5px; }
 .memory-positive { color: var(--ok); }
 .memory-negative { color: var(--red); }
+.memory-benchmarks:empty { display: none; }
+.memory-benchmark-score { display: grid; gap: 6px; margin: 10px 0 6px; }
+.memory-benchmark-bar { display: grid; grid-template-columns: 52px minmax(0, 1fr) 54px; gap: 8px;
+                        align-items: center; font-size: 12px; }
+.memory-benchmark-bar meter { width: 100%; height: 10px; }
+.memory-benchmark-bar strong { text-align: right; font-variant-numeric: tabular-nums; }
+.memory-benchmark-gain { margin: 3px 0; font-weight: 600; }
+.memory-benchmark-table th[scope="row"] { font-weight: 500; }
+.memory-benchmark-table td { white-space: nowrap; }
+.memory-benchmark-details { margin-top: 10px; }
+.memory-benchmark-details summary { cursor: pointer; font-size: 12px; }
+.memory-benchmark-details > :not(summary) { margin-top: 6px; }
+.memory-benchmark-checks { padding: 0; margin: 10px 0; list-style: none; font-size: 12px; }
+.memory-benchmark-checks li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; }
 .d-list { display: flex; flex-direction: column; gap: 1px; margin-bottom: 16px; }
 .d-list button { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 3px 8px;
                  border-radius: 6px; font: 12.5px/1.6 var(--mono); }

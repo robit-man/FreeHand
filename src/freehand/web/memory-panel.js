@@ -1,4 +1,4 @@
-/* Private catalog and native overlay inspection. Neither view starts an inference request. */
+/* Private claim, overlay and benchmark inspection without starting inference. */
 (() => {
   "use strict";
   const entry = $("memory-panel");
@@ -99,12 +99,110 @@
     }
   }
 
+  const accuracy = (correct, total) => (100 * correct / total).toFixed(1) + "%";
+  const signed = (value) => (value > 0 ? "+" : "") + number(value);
+  const tone = (value) => value > 0 ? "memory-positive" : value < 0 ? "memory-negative" : "";
+  const gain = (frozen, active, total) => {
+    const points = 100 * (active - frozen) / total;
+    return (points > 0 ? "+" : "") + points.toFixed(1) + " pp";
+  };
+
+  function benchmarkTable(columns, rows) {
+    const table = el("table", "memory-deltas memory-benchmark-table");
+    const heading = el("thead"), header = el("tr"), body = el("tbody");
+    for (const label of columns) {
+      const cell = el("th", "", label);
+      cell.scope = "col";
+      header.append(cell);
+    }
+    heading.append(header);
+    for (const [label, ...cells] of rows) {
+      const row = el("tr"), title = el("th", "", label);
+      title.scope = "row";
+      row.append(title, ...cells);
+      body.append(row);
+    }
+    table.append(heading, body);
+    return table;
+  }
+
+  function accuracyTable(label, rows) {
+    return benchmarkTable([label, "Frozen", "Commit", "Gain"], rows.map(({ label, frozen, active, total }) => [
+      label, el("td", "", `${frozen}/${total}`), el("td", "", `${active}/${total}`),
+      el("td", tone(active - frozen), gain(frozen, active, total)),
+    ]));
+  }
+
+  function benchmarkDetails(title, body) {
+    const details = el("details", "memory-benchmark-details");
+    details.append(el("summary", "", title), body);
+    return details;
+  }
+
+  function benchmarkReport(report) {
+    const block = el("article", "memory-site memory-benchmark");
+    const { frozen, active, total } = report.runs.reduce((sum, row) => ({
+      frozen: sum.frozen + row.frozen, active: sum.active + row.active, total: sum.total + row.total,
+    }), { frozen: 0, active: 0, total: 0 });
+    const score = el("div", "memory-benchmark-score");
+    for (const [label, correct] of [["Frozen", frozen], ["Commit", active]]) {
+      const line = el("div", "memory-benchmark-bar");
+      const meter = el("meter");
+      meter.max = total;
+      meter.value = correct;
+      meter.setAttribute("aria-label", label + " accuracy");
+      line.append(el("span", "", label), meter, el("strong", "", accuracy(correct, total)));
+      score.append(line);
+    }
+    const change = el("p", "memory-benchmark-gain " + tone(active - frozen), gain(frozen, active, total));
+    const cache = report.cold_cache ? " · KV cleared before each query" : "";
+    const revision = el("code", "", report.revision);
+    block.append(el("h4", "", report.title), el("p", "lede", report.model), score, change,
+      el("p", "lede", `${total} evaluated queries · ${report.processes} processes${cache}`),
+      accuracyTable("Run", report.runs));
+    if (report.breakdown.length) block.append(benchmarkDetails("Accuracy by category", accuracyTable(
+      "Category", [...report.breakdown].sort((a, b) => (a.active - a.frozen) / a.total
+        - (b.active - b.frozen) / b.total))));
+    const checks = el("ul", "memory-benchmark-checks");
+    for (const row of [...report.controls, ...report.rollback]) {
+      const value = row.exact ? `${row.active}/${row.total} · exact match`
+        : `${row.frozen}/${row.total} → ${row.active}/${row.total}`;
+      const check = el("li");
+      check.append(el("strong", "", row.label), el("span", "", value));
+      checks.append(check);
+    }
+    if (checks.children.length) block.append(checks);
+    if (report.outputs.length) {
+      const output = el("div");
+      if (report.site) output.append(el("p", "lede", report.site));
+      output.append(benchmarkTable(["Output", "Weight Δ L2", "Bias Δ"], report.outputs.map((row) => [
+        row.label, el("td", "", number(row.weight_l2)), el("td", tone(row.bias_delta), signed(row.bias_delta)),
+      ])));
+      block.append(benchmarkDetails("Learned output changes", output));
+    }
+    const identity = el("div", "memory-details");
+    identity.append(el("p", "", report.scope), el("p", "", time(report.finished_at)), revision);
+    block.append(benchmarkDetails("Revision details", identity));
+    return block;
+  }
+
+  function benchmarkHistory(target, { reports, skipped }) {
+    target.replaceChildren();
+    if (!reports.length && !skipped) return;
+    target.append(el("h3", "", "Benchmarks"), ...reports.map(benchmarkReport));
+    if (skipped) {
+      const noun = skipped === 1 ? "report" : "reports";
+      target.append(el("p", "lede", `${skipped} unreadable benchmark ${noun}.`));
+    }
+  }
+
   function open() {
     const refresh = el("button", "icon");
     refresh.type = "button";
     refresh.setAttribute("aria-label", "Refresh Neural Commits");
     refresh.append(icon("refresh"));
     const board = el("div", "memory-panel");
+    const benchmarks = el("div", "memory-content memory-benchmarks");
     const support = el("div", "memory-content");
     const overlay = el("div", "memory-content");
     const catalog = el("div", "memory-content");
@@ -116,7 +214,7 @@
     field.setAttribute("aria-label", field.placeholder);
     const filter = el("button", "btn", "Filter");
     search.append(field, filter);
-    board.append(el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
+    board.append(benchmarks, el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
                  el("h3", "", "Claim revisions"), search, catalog);
     openDrawer("memory", "Neural Commits", [refresh], [board]);
     let scope = "", generation = 0, timer;
@@ -136,6 +234,9 @@
       const stamp = ++generation;
       const params = new URLSearchParams({ scope });
       if (view.session) params.set("session", view.session);
+      const trials = Promise.allSettled([api("/api/memory/benchmarks")]).then(([result]) => {
+        if (active() && stamp === generation) render(benchmarks, result, benchmarkHistory);
+      });
       const [claims, state] = await Promise.allSettled([
         api(`/api/memory/catalog?${params}`), api("/api/memory/overlay"),
       ]);
@@ -146,7 +247,8 @@
         binding: claims.value?.binding, workflow: claims.value?.workflow_scope, overlay: state.value?.overlay,
         claimsUnavailable: claims.status === "rejected", overlayUnavailable: state.status === "rejected",
       } }, capabilities);
-      timer = setTimeout(load, document.hidden ? 15000 : 4000);
+      await trials;
+      if (active() && stamp === generation) timer = setTimeout(load, document.hidden ? 15000 : 4000);
     }
     refresh.addEventListener("click", load);
     search.addEventListener("submit", (event) => {

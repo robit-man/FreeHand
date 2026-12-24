@@ -106,6 +106,42 @@ def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(
     assert not page.exceptions
 
 
+def test_neural_commits_drawer_discovers_a_local_benchmark_and_shows_the_results(page):
+    from freehand.memory_benchmarks import SCHEMA
+    from freehand.runtime.auth import home
+
+    report = {
+        "schema": SCHEMA, "title": "Intent benchmark", "model": "Lab Q4", "scope": "intent-routing",
+        "revision": "sha256:" + "a" * 64, "finished_at": 1750000000000, "cold_cache": True, "processes": 3,
+        "runs": [{"label": "Run 1", "frozen": 8, "active": 12, "total": 16}],
+        "breakdown": [{"label": "Refund", "frozen": 6, "active": 4, "total": 8}],
+        "outputs": [{"label": "Refund", "weight_l2": 0.25, "bias_delta": -0.125}],
+        "rollback": [{"label": "Rollback", "frozen": 8, "active": 8, "total": 16, "exact": True}],
+    }
+    root = home() / "neural-benchmarks"
+    root.mkdir()
+    page.eval("document.getElementById('memory-panel').click()")
+    page.wait_for("view.drawer === 'memory'")
+    assert not page.eval("Boolean(document.querySelector('.memory-benchmark'))")
+    (root / "2025-intents.json").write_text(json.dumps(report), encoding="utf-8")
+    (root / "2025-bad.json").write_text(json.dumps({**report, "runs": [dict(report["runs"][0], active=20)]}),
+                                       encoding="utf-8")
+    page.wait_for("Boolean(document.querySelector('.memory-benchmark'))")
+    assert page.eval("document.querySelector('.memory-benchmark h4').textContent") == "Intent benchmark"
+    assert page.eval("[...document.querySelectorAll('.memory-benchmark-bar strong')].map(x => x.textContent)") == [
+        "50.0%", "75.0%",
+    ]
+    assert "KV cleared before each query" in page.eval("document.querySelector('.memory-benchmark').textContent")
+    assert "8/16 · exact match" in page.eval("document.querySelector('.memory-benchmark-checks').textContent")
+    page.eval("document.querySelector('.memory-benchmark-details summary').click()")
+    gain = page.eval("document.querySelector('.memory-benchmark-details[open] td.memory-negative').textContent")
+    assert gain == "-25.0 pp"
+    page.eval("[...document.querySelectorAll('.memory-benchmark-details summary')][1].click()")
+    assert "-0.125" in page.eval("[...document.querySelectorAll('.memory-benchmark-details[open]')][1].textContent")
+    assert page.eval("document.querySelector('.memory-benchmarks > p').textContent") == "1 unreadable benchmark report."
+    assert not page.exceptions
+
+
 def test_model_setup_offers_three_presets_and_a_picker_with_every_provider(page):
     page.set_viewport(1280, 900)
     page.eval("view.overview.ready = false; log.replaceChildren(welcome())")
