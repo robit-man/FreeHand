@@ -1059,6 +1059,40 @@ def test_saved_history_search_requires_auth_and_stays_in_the_requested_session(t
         {"file": "log/outputs/t1_c1.txt", "location": "line 1", "text": "archived found <b>literal</b>"}]})
 
 
+def test_web_turn_notifies_the_workflow_observer(client, monkeypatch, tmp_path):
+    from freehand import hooks
+
+    observed = []
+    monkeypatch.setattr(hooks, "run_event", lambda event, payload, **kwargs: observed.append((event, payload)))
+    model = FakeChat([{"content": "Done."}, {"content": "Done."}])
+    try:
+        endpoint = model.url + "/v1"
+        session.save_setting("api_base", endpoint)
+        session.save_setting("provider", "openai-chat")
+        session.save_setting("session_titles", "off")
+        session.set_trust(tmp_path, True)
+        session.save_setting("neural_commit_workflows", {str(tmp_path): {"scope": "lab/routes", "api_base": endpoint}})
+        status, first = client.request("/api/sessions", {})
+        assert status == 200, first
+        assert client.request(f"/api/sessions/{first['id']}/message", {"text": "Do the task."})[0] == 200
+        wait_until(lambda: any(event == "post_turn" for event, _ in observed), what="the scoped turn observer")
+        session.save_setting("neural_commit_workflows", {})
+        status, second = client.request("/api/sessions", {})
+        assert status == 200, second
+        assert client.request(f"/api/sessions/{second['id']}/message", {"text": "Do another task."})[0] == 200
+        wait_until(lambda: sum(event == "post_turn" for event, _ in observed) == 2, what="the unscoped turn observer")
+    finally:
+        model.close()
+    scoped, unscoped = [payload for event, payload in observed if event == "post_turn"]
+    assert scoped["session"] == first["id"] and unscoped["session"] == second["id"]
+    assert scoped["status"] == unscoped["status"] == "replied"
+    assert scoped["turn"] > 0 and unscoped["turn"] > 0
+    assert scoped["workflow_scope"] == "lab/routes" and "workflow_scope" not in unscoped
+    assert set(scoped) == {"session", "cwd", "status", "elapsed_s", "turn", "workflow_scope"}
+    assert model.headers[0]["x-freehand-workflow-scope"] == "lab/routes"
+    assert "x-freehand-workflow-scope" not in model.headers[1]
+
+
 def test_memory_inspection_is_authenticated_and_available_without_a_session(client, monkeypatch):
     from freehand import memory_native, memory_overlay
 
