@@ -107,10 +107,18 @@ def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(
 
 
 def test_model_setup_offers_three_presets_and_a_picker_with_every_provider(page):
+    page.set_viewport(1280, 900)
     page.eval("view.overview.ready = false; log.replaceChildren(welcome())")
     assert page.eval("[...log.querySelectorAll('.setup-tile')].map(t => t.dataset.service)") == [
         "ollama", "vllm", "openrouter", "more",
     ]
+    positions = "[...log.querySelectorAll('.setup-tile')].map(t => [t.offsetLeft, t.offsetTop])"
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = page.eval(positions)
+    assert x0 == x2 < x1 == x3 and y0 == y1 < y2 == y3
+    page.set_viewport(390, 844)
+    mobile = page.eval(positions)
+    assert len({x for x, _ in mobile}) == 1 and len({y for _, y in mobile}) == 4
+    page.set_viewport(1280, 900)
     for service, endpoint in (("ollama", "http://localhost:11434/v1"), ("vllm", "http://localhost:8000/v1")):
         page.eval(f"document.querySelector('button.setup-tile[data-service={service}]').click()")
         page.wait_for(f"document.querySelector('#dialog input[aria-label=Address]')?.value === {json.dumps(endpoint)}")
