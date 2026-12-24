@@ -6,14 +6,17 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import stat
+import subprocess
 from urllib.parse import urlsplit
 
 from freehand.runtime.auth import home
+from freehand.runtime.shellenv import filter_env
 
 PROFILE_NAME = "neural-transfer.json"
-MISSING = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
+MISSING = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error)
 
 
 FILE_REFERENCE = re.compile(r"(?<![\w:/~-])[\w-][\w./-]{0,240}\.[A-Za-z0-9]{1,12}(?![\w/])")
@@ -63,7 +66,33 @@ def scope():
     return sha256(str(home().resolve()).encode("utf-8")).hexdigest()
 
 
-def _profile(agent, transfer, keys, realm):
+def _available_executables(cfg, requested):
+    """Resolve the same executable names in the login shell used by Freehand tools."""
+    if not requested:
+        return ()
+    shell = shutil.which("bash") or shutil.which("sh")
+    if not shell:
+        return ()
+    script = r"""for name do
+    candidate=$(command -v "$name") || continue
+    test -f "$candidate" && test -x "$candidate" && printf 'freehand-executable:%s\n' "$name"
+done
+exit 0
+"""
+    env = filter_env(dict(os.environ), cfg.get("shell_environment_policy"))
+    try:
+        result = subprocess.run([shell, "-lc", script, "freehand-prerequisites", *requested],
+                                cwd=cfg.get("workdir") or None, env=env, capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return ()
+    if result.returncode != 0:
+        return ()
+    prefix = "freehand-executable:"
+    available = {line.removeprefix(prefix) for line in result.stdout.splitlines() if line.startswith(prefix)}
+    return tuple(name for name in requested if name in available)
+
+
+def _profile(agent, transfer, task, facts, realm):
     file = home() / PROFILE_NAME
     if file.is_symlink() or not hasattr(os, "getuid"):
         return None
@@ -91,17 +120,22 @@ def _profile(agent, transfer, keys, realm):
         return None
     client = transfer.RuntimeClient(config["origin"], config["model"], config["binding"])
     info = client.capabilities()
+    prerequisites = tuple(sorted({name for row in info["lessons"] if row["scope"] == realm
+                                  for group in transfer.executable_groups(row) for name in group}))
+    prerequisites = prerequisites[:transfer.MAX_EXECUTABLES]
+    available = _available_executables(cfg, prerequisites)
+    keys = transfer.features(task, facts=facts, available=available)
     eligible = [row for row in info["lessons"] if transfer.matches(row, realm, set(keys))]
     if not eligible:
         return None
-    best = max(len(row["requires"]) for row in eligible)
-    if sum(len(row["requires"]) == best for row in eligible) != 1:
+    best = max(map(transfer.specificity, eligible))
+    if sum(transfer.specificity(row) == best for row in eligible) != 1:
         return None
     if (getattr(agent, "tools", ()) and not info["tools"]
             or (cfg.get("context_window") or 0) > info["context"]
             or (cfg.get("max_output_tokens") or 0) > 8192):
         return None
-    return client, info
+    return client, info, prerequisites, keys
 
 
 @contextmanager
@@ -122,7 +156,8 @@ def turn(agent):
     provider = agent.provider.name
     realm = scope()
     task = _task(agent.items)
-    keys = transfer.features(task, facts=_facts(cfg, task))
+    facts = _facts(cfg, task)
+    keys = transfer.features(task, facts=facts)
     try:
         store = transfer.Observations(_observation_root())
     except (*MISSING, BridgeError):
@@ -148,12 +183,19 @@ def turn(agent):
 
     wired = {}
     try:
-        selected = _profile(agent, transfer, keys, realm)
-    except (*MISSING, BridgeError, AttributeError):
+        selected = _profile(agent, transfer, task, facts, realm)
+    except (*MISSING, BridgeError):
         selected = None
     if selected is not None:
-        client, info = selected
+        client, info, prerequisites, keys = selected
         endpoint = client.origin + "/v1"
+
+        def applicability():
+            nonlocal keys
+            if prerequisites:
+                keys = transfer.features(task, facts=_facts(cfg, task),
+                                         available=_available_executables(cfg, prerequisites))
+            return transfer.applicability(realm, keys)
         def fallback():
             if cfg["api_base"] == endpoint or agent.cfg is cfg:
                 return False
@@ -173,7 +215,7 @@ def turn(agent):
                 pass
             record("application", "applied", revision, activation)
 
-        wired = {"transfer_origin": endpoint, "transfer_context": transfer.applicability(realm, keys),
+        wired = {"transfer_origin": endpoint, "transfer_context": applicability,
                  "transfer_received": received, "transfer_fallback": fallback}
         agent.cfg = {**cfg, "api_base": endpoint, "context_window": cfg.get("context_window") or info["context"],
                      "max_output_tokens": cfg.get("max_output_tokens") or 512}

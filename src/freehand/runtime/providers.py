@@ -1005,7 +1005,7 @@ class Chat:
             if scope:
                 headers["X-FreeHand-Workflow-Scope"] = scope
         if api_base == getattr(agent, "transfer_origin", None) and not getattr(agent, "_compacting", False):
-            headers["X-Neural-Transfer-Context"] = agent.transfer_context
+            headers["X-Neural-Transfer-Context"] = agent.transfer_context()
         url = api_base.rstrip("/") + "/chat/completions"
         body = self.body(agent)
         prefill = getattr(agent, "prefill_listener", None)

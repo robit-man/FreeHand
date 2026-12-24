@@ -82,3 +82,26 @@ def test_large_file_feature_is_derived_from_local_metadata(tmp_path):
     claimed = transfer.features("host:referenced-file-over-tool-budget")
     trusted = transfer.features("", facts=facts)
     assert not set(claimed).intersection(trusted)
+
+
+def test_executable_prerequisites_are_rechecked_at_request_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    example = agent(tmp_path)
+    path = tmp_path / memory_transfer.PROFILE_NAME
+    path.write_text(json.dumps({"source": example.cfg["api_base"], "model": "qwen",
+                                "origin": "http://127.0.0.1:58010", "binding": "a" * 64}))
+    path.chmod(0o600)
+    row = {"scope": memory_transfer.scope(), "requires": [list(transfer.features("dashboard"))],
+           "excludes": [], "revision": "b" * 64, "executables": [["node", "python3"]]}
+    monkeypatch.setattr(transfer.RuntimeClient, "capabilities",
+                        lambda client: {"context": 8192, "tools": True, "lessons": [row]})
+    installed = set()
+    monkeypatch.setattr(memory_transfer, "_available_executables", lambda cfg, names: tuple(installed & set(names)))
+    with memory_transfer.turn(example):
+        assert getattr(example, "transfer_origin", None) is None
+    installed.add("node")
+    with memory_transfer.turn(example):
+        assert example.transfer_origin == "http://127.0.0.1:58010/v1"
+        assert transfer.executable_feature("node") in example.transfer_context()
+        installed.clear()
+        assert transfer.executable_feature("node") not in example.transfer_context()

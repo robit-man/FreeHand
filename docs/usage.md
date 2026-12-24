@@ -659,8 +659,10 @@ loopback origin, `model` to the matching chat model alias, and `binding` to
 the fingerprint reported by `/v1/neural-commits/capabilities`. Inspect
 `freehand memory transfer` for the local applicability scope. Eligible native
 turns retain the selected model and standard tools, with runtime-confirmed
-revision IDs recorded outside the conversation. Providers without a native
-runtime continue to supply observations through ordinary Freehand usage.
+revision IDs recorded outside the conversation. When a revision requires
+an executable, Freehand checks availability in its configured tool environment.
+Providers without a native runtime continue to supply observations through
+ordinary Freehand usage.
 
 To build a development tarball with a local bridge commit, pass
 `--bridge-source /path/to/neural-commits-bridge --bridge-commit FULL_SHA` to
