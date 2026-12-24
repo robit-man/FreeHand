@@ -76,7 +76,7 @@ def test_a_new_session_reveals_the_snake_then_the_tagline_and_respects_reduced_m
 
 
 def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(page, monkeypatch):
-    from freehand import memory_native, memory_overlay
+    from freehand import memory_activity, memory_native, memory_overlay
 
     old = {"scope": "lab/gain", "value": "42 percent", "status": "reported", "source": "fixture",
            "evidence_digest": "sha256:fixture"}
@@ -92,8 +92,14 @@ def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(
         "sites": [{"id": "s0", "module": "layer.0", "changed": 1, "outputs": 3, "tensors": {"c": {}},
                    "rows": [{"output": 2, "weight_l2": 0.125, "bias_delta": -0.25}]}],
     })
+    monkeypatch.setattr(memory_activity, "recent", lambda: [
+        {"session": "observed", "model": "local", "provider": "openai-chat", "observed_at": 1750000000,
+         "status": "replied", "start_turn": 0, "turn": 2, "elapsed_s": 0.5},
+    ])
     page.eval("memoryCommand('/memory')")
     page.wait_for("Boolean(document.querySelector('.memory-deltas meter'))")
+    page.wait_for("Boolean(document.querySelector('.memory-run'))")
+    assert "replied · turns 1–2" in page.eval("document.querySelector('.memory-run').textContent")
     assert "Capabilities" in page.eval("$('drawer-body').textContent")
     assert "Scoped recall" in page.eval("document.querySelector('.memory-capabilities').textContent")
     assert page.eval("document.querySelector('.memory-value').textContent") == "42 percent → 61 percent"

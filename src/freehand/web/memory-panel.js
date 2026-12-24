@@ -196,6 +196,31 @@
     }
   }
 
+  function activityHistory(target, { runs }) {
+    target.replaceChildren();
+    if (!runs.length) return;
+    const list = el("ol", "memory-timeline");
+    for (const run of runs) {
+      const row = el("li", "memory-run");
+      const header = el("header", "memory-row");
+      const action = el("button", "link", "Open session");
+      action.type = "button";
+      action.addEventListener("click", guard(() => openSession(run.session)));
+      header.append(el("strong", "", run.model || run.provider), action);
+      const count = run.turn - run.start_turn;
+      const turns = count > 1 ? `turns ${run.start_turn + 1}–${run.turn}`
+        : count ? `turn ${run.turn}` : "0 model turns";
+      const timestamp = new Date(run.observed_at * 1000);
+      const observed = el("time", "memory-details", time(run.observed_at * 1000));
+      observed.dateTime = timestamp.toISOString();
+      row.append(header, el("p", "lede", `${run.status.replaceAll("_", " ")} · ${turns} · ${number(run.elapsed_s)} s`),
+        observed);
+      list.append(row);
+    }
+    target.append(el("h3", "", "Observed activity"),
+      el("p", "lede", "Recorded from session journals. Commit approval requires verified outcomes."), list);
+  }
+
   function open() {
     const refresh = el("button", "icon");
     refresh.type = "button";
@@ -203,6 +228,7 @@
     refresh.append(icon("refresh"));
     const board = el("div", "memory-panel");
     const benchmarks = el("div", "memory-content memory-benchmarks");
+    const activity = el("div", "memory-content memory-activity");
     const support = el("div", "memory-content");
     const overlay = el("div", "memory-content");
     const catalog = el("div", "memory-content");
@@ -214,7 +240,7 @@
     field.setAttribute("aria-label", field.placeholder);
     const filter = el("button", "btn", "Filter");
     search.append(field, filter);
-    board.append(benchmarks, el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
+    board.append(benchmarks, activity, el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
                  el("h3", "", "Claim revisions"), search, catalog);
     openDrawer("memory", "Neural Commits", [refresh], [board]);
     let scope = "", generation = 0, timer;
@@ -234,9 +260,12 @@
       const stamp = ++generation;
       const params = new URLSearchParams({ scope });
       if (view.session) params.set("session", view.session);
-      const trials = Promise.allSettled([api("/api/memory/benchmarks")]).then(([result]) => {
-        if (active() && stamp === generation) render(benchmarks, result, benchmarkHistory);
-      });
+      const records = Promise.allSettled([api("/api/memory/benchmarks"), api("/api/memory/activity")])
+        .then(([results, runs]) => {
+          if (!active() || stamp !== generation) return;
+          render(benchmarks, results, benchmarkHistory);
+          render(activity, runs, activityHistory);
+        });
       const [claims, state] = await Promise.allSettled([
         api(`/api/memory/catalog?${params}`), api("/api/memory/overlay"),
       ]);
@@ -247,7 +276,7 @@
         binding: claims.value?.binding, workflow: claims.value?.workflow_scope, overlay: state.value?.overlay,
         claimsUnavailable: claims.status === "rejected", overlayUnavailable: state.status === "rejected",
       } }, capabilities);
-      await trials;
+      await records;
       if (active() && stamp === generation) timer = setTimeout(load, document.hidden ? 15000 : 4000);
     }
     refresh.addEventListener("click", load);

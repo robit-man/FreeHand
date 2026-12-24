@@ -1091,6 +1091,13 @@ def test_web_turn_notifies_the_workflow_observer(client, monkeypatch, tmp_path):
     assert set(scoped) == {"session", "cwd", "status", "elapsed_s", "turn", "workflow_scope"}
     assert model.headers[0]["x-freehand-workflow-scope"] == "lab/routes"
     assert "x-freehand-workflow-scope" not in model.headers[1]
+    status, activity = client.request("/api/memory/activity")
+    assert status == 200
+    assert {run["session"] for run in activity["runs"]} == {first["id"], second["id"]}
+    for run in activity["runs"]:
+        assert run["start_turn"] == 0 and run["turn"] == 1
+        assert run["status"] == "replied" and run["provider"] == "openai-chat"
+        assert "summary" not in run and "verified" not in run
 
 
 def test_memory_inspection_is_authenticated_and_available_without_a_session(client, monkeypatch):
@@ -1101,6 +1108,7 @@ def test_memory_inspection_is_authenticated_and_available_without_a_session(clie
     assert client.request("/api/memory/catalog?scope=lab%2Fgain", token=False)[0] == 403
     assert client.request("/api/memory/overlay", token=False)[0] == 403
     assert client.request("/api/memory/benchmarks", token=False)[0] == 403
+    assert client.request("/api/memory/activity", token=False)[0] == 403
     assert client.request("/api/memory/catalog?scope=lab%2Fgain") == (200, {"selected": "lab/gain"})
     assert client.request("/api/memory/overlay") == (200, {"overlay": {"head": "release"}})
     assert client.request("/api/memory/benchmarks") == (200, {"reports": [], "skipped": 0})

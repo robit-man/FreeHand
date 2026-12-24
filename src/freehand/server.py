@@ -962,6 +962,9 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "memory", "benchmarks"]:
             from freehand import memory_benchmarks
             self.json(memory_benchmarks.catalog())
+        elif parts == ["api", "memory", "activity"]:
+            from freehand import memory_activity
+            self.json({"runs": memory_activity.recent()})
         elif parts == ["api", "search"]:
             q = str(query.get("q") or "")[:200]
             self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})

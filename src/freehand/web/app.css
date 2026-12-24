@@ -727,9 +727,10 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .memory-filter input { width: 100%; min-width: 0; padding: 5px 8px; border-radius: 6px;
                        border: 1px solid var(--hair); background: var(--raised); }
 .memory-timeline { margin: 14px 0 0 5px; padding: 0 0 0 15px; border-left: 1px solid var(--hair); list-style: none; }
-.memory-revision { position: relative; padding: 9px 11px; margin-bottom: 10px;
+:is(.memory-revision, .memory-run) { position: relative; padding: 9px 11px; margin-bottom: 10px;
                    border: 1px solid var(--hair); border-radius: 8px; }
-.memory-revision::before { content: ""; position: absolute; top: 13px; left: -20px; width: 8px; height: 8px;
+:is(.memory-revision, .memory-run)::before { content: ""; position: absolute; top: 13px; left: -20px;
+                           width: 8px; height: 8px;
                            background: var(--faint); border-radius: 50%; }
 .memory-revision[data-active="true"]::before { background: var(--ok); }
 .memory-row strong { min-width: 0; font: 600 12px/1.5 var(--mono); }
@@ -745,7 +746,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .memory-magnitude meter { display: block; width: 100%; min-width: 20px; height: 5px; }
 .memory-positive { color: var(--ok); }
 .memory-negative { color: var(--red); }
-.memory-benchmarks:empty { display: none; }
+.memory-benchmarks:empty, .memory-activity:empty { display: none; }
 .memory-benchmark-score { display: grid; gap: 6px; margin: 10px 0 6px; }
 .memory-benchmark-bar { display: grid; grid-template-columns: 52px minmax(0, 1fr) 54px; gap: 8px;
                         align-items: center; font-size: 12px; }

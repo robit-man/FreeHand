@@ -37,6 +37,7 @@ add model tools, change messages, or introduce automatic agent workflows.
 ## Navigation and panels
 
 - **Neural Commits** in the sidebar, or `/memory`, opens capabilities, revisions and learned overlay changes.
+  **Observed activity** shows recent Freehand runs from their session journals and links back to the original work.
   Completed benchmark reports appear automatically while the drawer is open. Expand the category results, learned
   output changes and revision details to inspect the run. The same drawer opens directly at `/?panel=memory`.
   A benchmark runner can atomically write a UTF-8 JSON report to `$FREEHAND_HOME/neural-benchmarks/`
