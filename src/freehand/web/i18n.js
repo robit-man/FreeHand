@@ -341,7 +341,7 @@
     "Use your ChatGPT plan": "使用你的 ChatGPT 订阅", "Paste an OpenAI API key": "粘贴 OpenAI API 密钥",
     "Billed to your API account": "按你的 API 账户计费", "Paste an Anthropic API key": "粘贴 Anthropic API 密钥",
     "Claude models": "Claude 系列模型", "Other providers": "其他服务商", "More services": "更多服务", "API key": "API 密钥",
-    "Connect to an open model": "连接开放模型",
+    "Connect to others": "连接其他服务", "Browse all providers": "浏览所有服务商",
     "Choose a model connection": "选择模型连接",
     "Run installed models locally": "在本机运行已安装的模型",
     "Connect to a vLLM server": "连接 vLLM 服务器",

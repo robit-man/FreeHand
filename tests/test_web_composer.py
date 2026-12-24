@@ -112,6 +112,7 @@ def test_model_setup_offers_three_presets_and_a_picker_with_every_provider(page)
     assert page.eval("[...log.querySelectorAll('.setup-tile')].map(t => t.dataset.service)") == [
         "ollama", "vllm", "openrouter", "more",
     ]
+    assert page.eval("log.querySelector('.setup-tile[data-service=more] b').textContent") == "Connect to others"
     positions = "[...log.querySelectorAll('.setup-tile')].map(t => [t.offsetLeft, t.offsetTop])"
     (x0, y0), (x1, y1), (x2, y2), (x3, y3) = page.eval(positions)
     assert x0 == x2 < x1 == x3 and y0 == y1 < y2 == y3

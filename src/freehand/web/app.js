@@ -3279,7 +3279,7 @@ function welcome(still = false) {
     const setup = el("div", "setup");
     setup.append(el("p", "setup-lede", "Choose a model connection"));
     const tiles = el("div", "setup-tiles");
-    for (const [tab, name, detail] of [...MODEL_SETUP, ["more", "Connect to an open model", "Other providers"]]) {
+    for (const [tab, name, detail] of [...MODEL_SETUP, ["more", "Connect to others", "Browse all providers"]]) {
       const tile = el("button", "setup-tile");
       tile.type = "button";
       tile.dataset.service = tab;

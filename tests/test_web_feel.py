@@ -207,10 +207,10 @@ def test_chinese_covers_the_settings_pages_and_the_pickers(page):
     # the first page a new person sees, before any model is connected
     page.eval("view.overview.ready = false; drawHistory([])")
     page.wait_for("document.querySelector('#log .setup-lede').textContent === '选择模型连接'")
-    assert page.eval("document.querySelector('#log [data-service=more] b').textContent") == "连接开放模型"
+    assert page.eval("document.querySelector('#log [data-service=more] b').textContent") == "连接其他服务"
     text = page.eval("document.querySelector('#log .welcome').textContent")
-    for english in ("Choose a model connection", "Connect to an open model", "Run installed models",
-                    "Connect to a vLLM server", "Hosted open models", "Other providers"):
+    for english in ("Choose a model connection", "Connect to others", "Run installed models",
+                    "Connect to a vLLM server", "Hosted open models", "Browse all providers"):
         assert english not in text, english
 
 
