@@ -96,7 +96,8 @@ In Settings, you can configure new connections and change the one used for new c
   <img src="docs/assets/desktop-demo.webp" width="900" alt="A coding session and file changes in Freehand desktop.">
 </p>
 
-The desktop app is in beta. See the desktop guide for preview installers and how to build it with Node 22.12 or
+The desktop app is in beta on macOS and Linux x64. Native Windows is coming soon.
+See the desktop guide for preview installers and how to build it with Node 22.12 or
 later. [Desktop](desktop/README.md)
 
 ## Security

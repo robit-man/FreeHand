@@ -31,7 +31,7 @@ function browser(render = false) {
     location: { pathname: "/" },
     log: { classList, replaceChildren(...nodes) { visible = nodes; }, append(...nodes) { visible.push(...nodes); },
            querySelector() { return null; }, querySelectorAll() { return []; } },
-    welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
+    welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {}, closeFind() {},
     markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
     closeBlocks() {}, endGroup() {}, foldTurn() {}, toBottom() {}, ensureLive() {}, foldLive() {},

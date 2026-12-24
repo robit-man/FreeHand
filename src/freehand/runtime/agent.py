@@ -1850,7 +1850,7 @@ class Agent:
                          f"api={self.cfg['api_base']}")
             else:
                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
-            status, summary = self.run_turn(interactive=False)
+            status, summary = self._run_and_record(interactive=False)
             self.finish(status, summary)
             return 1 if status in ("error", "stopped_usage_limit") else 0
 
@@ -1879,7 +1879,7 @@ class Agent:
                 self.journal("user", text=text, images=len(images or []), **({"source": source} if source else {}))
             self.meta["status"] = "running"
             self.save_transcript()
-            status, summary = self.run_turn(interactive=True, checkpoint=checkpoint if text is None else None)
+            status, summary = self._run_and_record(interactive=True, checkpoint=checkpoint if text is None else None)
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
             if status == "error":
@@ -1898,25 +1898,12 @@ class Agent:
         self.save_transcript()
         self.save_meta()
 
-    def run_turn(self, interactive: bool = False, *, checkpoint: dict[str, int] | None = None) -> tuple[str, str]:
-        """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
-        replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
-        condition is reached."""
-        self.turn_rate = TurnRate()
+    def _run_and_record(self, interactive: bool, *, checkpoint: dict[str, int] | None = None) -> tuple[str, str]:
         started = time.monotonic()
         start_turn = self.meta["turn"]
         status = "error"
         try:
-            if __package__ == "freehand.runtime":
-                from freehand.local_inference import AccelerationConflict, accelerated
-                try:
-                    with accelerated(self):
-                        status, summary = self._run_turn(interactive, checkpoint=checkpoint)
-                except AccelerationConflict as exc:
-                    self.log(str(exc))
-                    return status, str(exc)
-            else:
-                status, summary = self._run_turn(interactive, checkpoint=checkpoint)
+            status, summary = self.run_turn(interactive, checkpoint=checkpoint)
             return status, summary
         except (Cancelled, KeyboardInterrupt):
             status = "interrupted"
@@ -1929,6 +1916,21 @@ class Agent:
                              provider=self.provider.name, model=str(self.cfg.get("model") or ""))
             except OSError:
                 self.observe("log", message="Could not save the run outcome to the session journal.")
+
+    def run_turn(self, interactive: bool = False, *, checkpoint: dict[str, int] | None = None) -> tuple[str, str]:
+        """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
+        replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
+        condition is reached."""
+        self.turn_rate = TurnRate()
+        if __package__ == "freehand.runtime":
+            from freehand.local_inference import AccelerationConflict, accelerated
+            try:
+                with accelerated(self):
+                    return self._run_turn(interactive, checkpoint=checkpoint)
+            except AccelerationConflict as exc:
+                self.log(str(exc))
+                return "error", str(exc)
+        return self._run_turn(interactive, checkpoint=checkpoint)
 
     def _run_turn(self, interactive: bool, *, checkpoint: dict[str, int] | None = None) -> tuple[str, str]:
         # Keep session-wide turn numbers while giving each run its own loop budget.
