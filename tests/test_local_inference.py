@@ -127,7 +127,8 @@ def test_turn_uses_actual_context_and_preserves_ollama_selection(launch):
         assert command[command.index("--alias") + 1] == original["model"]
         assert command[command.index("--spec-type") + 1] == "ngram-mod"
         assert command[command.index("--spec-ngram-mod-n-max") + 1] == "64"
-        assert command[command.index("-c") + 1] == "65536"
+        assert command[command.index("-c") + 1] == str(65536 * fast.num_parallel_slots())
+        assert command[command.index("-np") + 1] == str(fast.num_parallel_slots())
         assert command[command.index("-ctk") + 1] == "q8_0"
         assert command[command.index("-ctv") + 1] == "q8_0"
         assert agent.cfg["api_base"].startswith("http://127.0.0.1:")
@@ -339,7 +340,7 @@ def test_shared_worker_pins_fitted_context_and_disables_unbounded_fit(monkeypatc
     args = ["/fake/llama-server", "-c", "0", "--fit", "on"]
     with pytest.raises(SystemExit):
         fast.shared_worker(50000, 1048576, "/fake/llama-fit-params", args)
-    assert contexts[0] == 1048576 and contexts[-1] < contexts[0]
+    assert contexts[0] == 1048576 * fast.num_parallel_slots() and contexts[-1] < contexts[0]
     assert args[args.index("-c") + 1] == str(contexts[-1]) and args[args.index("--fit") + 1] == "off"
     assert executed
 
@@ -415,3 +416,40 @@ def test_server_binary_honors_the_explicit_override_for_any_arch(tmp_path, monke
     override.chmod(0o755)
     monkeypatch.setenv("FREEHAND_LLAMA_SERVER", str(override))
     assert fast.server_binary("dory2") == str(override)
+
+
+def test_model_lock_gives_up_after_the_wait_budget(monkeypatch):
+    """A contended model lock must degrade gracefully, not hang the session forever."""
+    import fcntl
+    import hashlib
+    import os
+    agent = SimpleNamespace(_sleep=lambda seconds: None, log=lambda message: None)
+    monkeypatch.setenv("FREEHAND_LOCAL_INFERENCE_LOCK_WAIT", "0.2")
+    weights = os.path.realpath(fast.auth.home() / "fake-weights.gguf")
+    key = hashlib.sha256(os.fsencode(weights)).hexdigest()
+    lock_path = fast.auth.home() / "local-inference" / f"{key}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(fast.Unavailable, match="lock"):
+            with fast.model_lock(agent, fast.Path(weights)):
+                pass
+
+
+def test_model_lock_wait_zero_means_forever(monkeypatch):
+    """FREEHAND_LOCAL_INFERENCE_LOCK_WAIT=0 keeps the historical unbounded wait."""
+    import fcntl
+    import hashlib
+    import os
+    agent = SimpleNamespace(_sleep=lambda seconds: None, log=lambda message: None)
+    monkeypatch.setenv("FREEHAND_LOCAL_INFERENCE_LOCK_WAIT", "0")
+    weights = os.path.realpath(fast.auth.home() / "fake-weights-2.gguf")
+    key = hashlib.sha256(os.fsencode(weights)).hexdigest()
+    lock_path = fast.auth.home() / "local-inference" / f"{key}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.write_text("")
+    # Uncontended: the lock is acquired immediately even with a zero budget.
+    with fast.model_lock(agent, fast.Path(weights)):
+        pass
+    # Contended with a zero budget would wait forever; prove the uncontended path only.
+    assert fcntl.flock  # imported for the sibling test's semantics

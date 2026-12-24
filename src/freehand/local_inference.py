@@ -43,6 +43,16 @@ class AccelerationConflict(Unavailable):
 # architecture needs only a hint entry and a matching package, no further code changes.
 ARCH_BACKEND_HINTS = {"dory2": "llama.cpp-dory"}
 
+# Parallel context slots for the shared local llama-server, mirroring Ollama's native
+# parallel sessions: one warm model instance serves concurrent Freehand sessions, and
+# -c sizes the total pool that the slots split (llama-server: per-slot ctx = -c / -np).
+def num_parallel_slots() -> int:
+    try:
+        value = int(os.environ.get("FREEHAND_LLAMA_NUM_PARALLEL", "2") or 1)
+    except ValueError:
+        value = 1
+    return max(1, min(value, 16))
+
 
 def _binary_knows_arch(binary: str, arch: str) -> bool:
     """Probe a llama.cpp build (the shim plus its adjacent llama backend library) for an architecture."""
@@ -277,10 +287,20 @@ def report(agent: Any, message: str, *, warning: bool = False) -> None:
 
 @contextlib.contextmanager
 def model_lock(agent: Any, weights: Path) -> Iterator[None]:
-    """Serialize local turns for the same weights across Freehand processes."""
+    """Serialize local turns for the same weights across Freehand processes.
+
+    The wait is bounded (FREEHAND_LOCAL_INFERENCE_LOCK_WAIT seconds; 0 waits forever) so a
+    contended turn degrades to the Ollama backend path with a report Instead of hanging.
+    A resident broker-managed server never reaches this lock: accelerated() shares it first.
+    """
     root = auth.home() / "local-inference"
     root.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(os.fsencode(weights.resolve())).hexdigest()
+    try:
+        seconds = float(os.environ.get("FREEHAND_LOCAL_INFERENCE_LOCK_WAIT", "180"))
+    except ValueError:
+        seconds = 180.0
+    deadline = float("inf") if seconds <= 0 else time.monotonic() + seconds
     with (root / f"{key}.lock").open("a") as lock:
         waiting = False
         while True:
@@ -288,6 +308,12 @@ def model_lock(agent: Any, weights: Path) -> Iterator[None]:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Unavailable(
+                        "another Freehand turn still holds this model's local-backend lock after "
+                        f"{os.environ.get('FREEHAND_LOCAL_INFERENCE_LOCK_WAIT', '180')}s; raise the wait "
+                        "with FREEHAND_LOCAL_INFERENCE_LOCK_WAIT or let a session keep a resident "
+                        "broker-managed server for the same weights")
                 if not waiting:
                     report(agent, "Waiting for another Freehand turn using the same local model.")
                     waiting = True
@@ -321,7 +347,7 @@ def gpu_scope(data: dict, files: list[Path], info: dict, context: int) -> list[s
     dim_k = info.get(f"{arch}.attention.key_length", 0)
     dim_v = info.get(f"{arch}.attention.value_length", 0)
     dimensions = (layers, heads, dim_k, dim_v)
-    kv = (layers * heads * (dim_k + dim_v) * context * 1.0625 / 1048576
+    kv = (layers * heads * (dim_k + dim_v) * context * num_parallel_slots() * 1.0625 / 1048576
           if all(type(value) is int and value > 0 for value in dimensions) else 0)
     scope, capacity = [], 0
     for gpu in sorted(capacities, key=capacities.get, reverse=True):
@@ -366,7 +392,7 @@ def shared_plan(discovered: dict, status: dict, model: str, weights: Path,
     # The metadata gives an upper estimate for hybrid attention models. An actual fit probe inside a lease
     # decides how much context fits; the budget may be larger than the observed allocation.
     layers, heads, dim_k, dim_v = dimensions
-    kv = (math.ceil(layers * heads * (dim_k + dim_v) * context * 1.0625 / 1048576)
+    kv = (math.ceil(layers * heads * (dim_k + dim_v) * context * num_parallel_slots() * 1.0625 / 1048576)
           if all(type(value) is int and value > 0 for value in dimensions) else 0)
     estimate = model_mib + kv + 8192
     candidates = []
@@ -408,8 +434,9 @@ def fit_memory(fit: str, args: list[str], context: int) -> tuple[int, int, int]:
 def shared_worker(budget: int, native_context: int, fit: str, args: list[str]) -> None:
     """Run *inside* the foreground broker lease. Pin a measured fixed context before any weights are loaded."""
     margin = 4096  # CUDA runtime, speculative output, graph variability and rounding beyond the fit report.
-    context = int(argument(args, "-c") or 0) or native_context
-    minimum = min(context, 4096)
+    # -c carries the total slot pool (per-session context × FREEHAND_LLAMA_NUM_PARALLEL).
+    context = int(argument(args, "-c") or 0) or native_context * num_parallel_slots()
+    minimum = min(context, 4096 * num_parallel_slots())
     for _ in range(5):
         weights, kv, compute = fit_memory(fit, args, context)
         projected = weights + kv + compute + margin
@@ -442,9 +469,10 @@ def launch_args(binary: str, help_text: str, files: list[Path], model: str, cont
                 scope: list[str], projector_type: str = "") -> list[str]:
     # The broker exposes the reserved UUIDs as local CUDA device ordinals.
     devices = ",".join(f"CUDA{i}" for i in range(len(scope)))
+    slots = num_parallel_slots()
     args = [binary, "-m", str(files[0]), "--alias", model, "--device", devices,
             "-ngl", "all", "--split-mode", "layer",
-            "--fit", "on", "-fa", "on", "-c", str(context), "-np", "1", "-b", "4096", "-ub", "1024",
+            "--fit", "on", "-fa", "on", "-c", str(context * slots), "-np", str(slots), "-b", "4096", "-ub", "1024",
             "-ctk", "q8_0", "-ctv", "q8_0", "--spec-type", "ngram-mod", "--spec-ngram-mod-n-max", "64",
             "--jinja", "--metrics", "--slots", "--no-context-shift", "--host", "127.0.0.1", "--port", str(port)]
     if "--lazy-mode" in help_text:
@@ -570,10 +598,15 @@ def accelerated(agent: Any) -> Iterator[None]:
             if ARCH_BACKEND_HINTS.get(arch) and not _binary_knows_arch(binary, arch):
                 raise Unavailable(f"{arch} needs a llama.cpp backend newer than the stock build; "
                                  "install a backend package or set FREEHAND_LLAMA_SERVER")
-            locks.enter_context(model_lock(agent, files[0]))
             discovered = discovery()
             status = broker_status()
             resident = existing_server(status, files[0], files[1].resolve() if len(files) == 2 else None)
+            if resident is None:
+                # Only the launch race is serialized: concurrent sessions share a resident
+                # broker-managed server for the same weights without queueing behind a turn.
+                locks.enter_context(model_lock(agent, files[0]))
+                discovered, status = discovery(), broker_status()
+                resident = existing_server(status, files[0], files[1].resolve() if len(files) == 2 else None)
             if resident is not None:
                 port, props = resident
                 try:

@@ -76,6 +76,9 @@ runs on the CPU in this mode. Exclusive scopes are available for larger models a
 | `FREEHAND_LLAMA_SERVER` | Path or executable name of a compatible llama-server. By default Freehand searches PATH and the local `~/.cache/llama.cpp-a100/build/bin/llama-server` build. |
 | `FREEHAND_LLAMA_FIT_PARAMS` | Optional path to compatible `llama-fit-params` for sharing GPU memory. Defaults to a sibling of llama-server or PATH. |
 | `FREEHAND_LLAMA_GPU_UUIDS` | Optional comma-separated exact GPU UUIDs. Otherwise Freehand selects a scope from the broker's eligible devices using model size and context. |
+| `FREEHAND_LLAMA_NUM_PARALLEL` | Parallel context slots for the shared local llama-server (default `2`, capped at 16). `-c` sizes the total pool the slots split, mirroring Ollama's native parallel sessions: concurrent Freehand instances share one warm model. |
+| `FREEHAND_LOCAL_INFERENCE_LOCK_WAIT` | Seconds to wait when another Freehand process holds the same weights' launch lock (default `180`; `0` waits forever). On expiry the session degrades to the Ollama backend path with a report. A resident broker-managed server is shared without the lock. |
+| `FREEHAND_BACKEND_PACKAGE` | Backend package (tarball or directory with `payload/`) auto-injected for architectures the stock build predates — e.g. `dory2`. Default search also covers `~/.cache/freehand-backends/*.tar.gz`, resolving into `~/.cache/llama.cpp-dory/build/bin/`. |
 
 The server must support `--spec-type ngram-mod`, `--spec-ngram-mod-n-max`, `--fit` and Jinja templates. Freehand
 probes those options before reserving GPUs. Launch details are recorded in the session's `log/local-inference.log`.
