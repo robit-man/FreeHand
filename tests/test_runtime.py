@@ -75,6 +75,11 @@ def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
     m = meta(h)
     assert m["status"] == "done" and m["turn"] == 2 and m["model_calls"] == 2 and m["bash_calls"] == 1
     assert m["finish_summary"] == "hello.txt written" and (h / "log" / "result.md").exists()
+    journal = (h / "log" / "journal.jsonl").read_text().splitlines()
+    observed, = [row for line in journal if (row := json.loads(line))["kind"] == "run_outcome"]
+    assert (observed["status"], observed["start_turn"], observed["turn"]) == ("done", 0, 2)
+    assert observed["provider"] == "openai-responses" and observed["model"] == srv.requests[0]["model"]
+    assert set(observed) == {"kind", "ts", "turn", "status", "start_turn", "elapsed_s", "provider", "model"}
     assert m["version"] == freehand.__version__ and m["cost_known"] is True
     assert m["cost_usd"] == pytest.approx(2 * ((100 * 1e-5 + 900 * 1e-6) + 50 * 5e-5) + 1e-5, rel=0.05)
 

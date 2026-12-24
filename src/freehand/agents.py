@@ -331,5 +331,5 @@ def supervise_task(team: Team, agent: Agent, task: sqlite3.Row) -> None:
         finished.set()
         watcher.join()
     team.finish(task, kind, f"Task #{task['id']}: {summary}"[:8000])
-    hooks.run_event("post_turn", {"session": team.directory.name, "cwd": str(cwd), "status": status,
-                                  "elapsed_s": round(time.monotonic() - started, 1)}, cwd=cwd)
+    hooks.post_turn(team.directory, cwd, status, time.monotonic() - started, int(agent.meta.get("turn", 0)),
+                    str(agent.cfg.get("api_base") or ""))

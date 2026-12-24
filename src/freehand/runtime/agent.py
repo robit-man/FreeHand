@@ -1903,15 +1903,29 @@ class Agent:
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
         self.turn_rate = TurnRate()
-        if __package__ == "freehand.runtime":
-            from freehand.local_inference import AccelerationConflict, accelerated
-            try:
-                with accelerated(self):
-                    return self._run_turn(interactive, checkpoint=checkpoint)
-            except AccelerationConflict as exc:
-                self.log(str(exc))
-                return "error", str(exc)
-        return self._run_turn(interactive, checkpoint=checkpoint)
+        started = time.monotonic()
+        start_turn = self.meta["turn"]
+        status = "error"
+        try:
+            if __package__ == "freehand.runtime":
+                from freehand.local_inference import AccelerationConflict, accelerated
+                try:
+                    with accelerated(self):
+                        status, summary = self._run_turn(interactive, checkpoint=checkpoint)
+                except AccelerationConflict as exc:
+                    self.log(str(exc))
+                    return status, str(exc)
+            else:
+                status, summary = self._run_turn(interactive, checkpoint=checkpoint)
+            return status, summary
+        except (Cancelled, KeyboardInterrupt):
+            status = "interrupted"
+            raise
+        finally:
+            # Record the outcome observed by the harness. Independent verification can cite the original journal.
+            self.journal("run_outcome", status=status, start_turn=start_turn,
+                         elapsed_s=round(time.monotonic() - started, 3),
+                         provider=self.provider.name, model=str(self.cfg.get("model") or ""))
 
     def _run_turn(self, interactive: bool, *, checkpoint: dict[str, int] | None = None) -> tuple[str, str]:
         # Keep session-wide turn numbers while giving each run its own loop budget.
