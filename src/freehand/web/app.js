@@ -4214,7 +4214,7 @@ const goalCommand = guard(async (text) => {
 
 const memoryCommand = guard(async (text) => {
   const arg = String(text || "").replace(/^\s*\/memory\b\s*/, "");
-  if (arg.trim() === "view") return window.freehandMemoryPanel.open();
+  if (!arg.trim() || arg.trim() === "view") return window.freehandMemoryPanel.open();
   if (!view.session) return toast("there is no session yet");
   const data = await api(at("memory"), { arg });
   const words = JSON.stringify(data.result);

@@ -943,9 +943,14 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "settings"]:
             self.json(hub.settings(hub.location(query)))
         elif parts == ["api", "memory", "catalog"]:
-            from freehand import memory, memory_native
+            from freehand import hooks, memory, memory_native
             try:
-                self.json(memory_native.catalog(query.get("scope", "")))
+                data = memory_native.catalog(query.get("scope", ""))
+                controller = hub.controllers.get(query.get("session", ""))
+                if controller:
+                    data["workflow_scope"] = hooks.workflow_scope(
+                        controller.cwd, str(controller.agent.cfg.get("api_base") or ""))
+                self.json(data)
             except memory.MemoryError as exc:
                 raise ApiError(400, str(exc)) from None
         elif parts == ["api", "memory", "overlay"]:

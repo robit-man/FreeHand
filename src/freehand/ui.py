@@ -82,7 +82,7 @@ COMMAND_GROUPS = [
         "/login": "sign in or switch providers · /login openrouter, anthropic, openai, ollama…",
         "/logout": "remove the ChatGPT sign-in or a saved API key",
         "/mcp": "list MCP tools or register an endpoint",
-        "/memory": "read or review local memory revisions",
+        "/memory": "explore Neural Commits · /memory status, read, propose or approve",
         "/telegram": "pair a Telegram bot with this session · status, reset, release",
         "/skills": "the skills a new session here is told about",
         "/theme": "dark or light colours, or auto (the terminal's)",
@@ -3590,6 +3590,11 @@ class Interactive:
         elif cmd == "/telegram":
             self.telegram_command(arg)
         elif cmd == "/memory":
+            if arg.strip() == "view" or (not arg.strip() and self.telegram_capture is None):
+                from freehand.memory_inspector import inspect_memory
+
+                inspect_memory(self)
+                return None
             from freehand import memory
 
             try:

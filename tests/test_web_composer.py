@@ -92,8 +92,10 @@ def test_neural_commits_drawer_refreshes_claims_and_shows_signed_overlay_deltas(
         "sites": [{"id": "s0", "module": "layer.0", "changed": 1, "outputs": 3, "tensors": {"c": {}},
                    "rows": [{"output": 2, "weight_l2": 0.125, "bias_delta": -0.25}]}],
     })
-    page.eval("$('memory-panel').click()")
+    page.eval("memoryCommand('/memory')")
     page.wait_for("Boolean(document.querySelector('.memory-deltas meter'))")
+    assert "Capabilities" in page.eval("$('drawer-body').textContent")
+    assert "Scoped recall" in page.eval("document.querySelector('.memory-capabilities').textContent")
     assert page.eval("document.querySelector('.memory-value').textContent") == "42 percent → 61 percent"
     assert page.eval("document.querySelector('.memory-deltas tbody tr').lastChild.textContent") == "-0.25"
     current["value"] = "63 percent"

@@ -147,6 +147,37 @@ def test_ascii_image_preview_renders_a_bounded_local_image():
     assert any(line.strip() for line in output.getvalue().splitlines())
 
 
+def test_memory_command_explores_capabilities_revisions_and_native_output_deltas(tmp_path, monkeypatch):
+    from freehand import memory_native, memory_overlay
+
+    d = session.create(tmp_path, interactive=True)
+    app = ui.Interactive(d, tmp_path, pt_output=DummyOutput())
+    old = {"scope": "lab/gain", "value": "42 percent", "status": "reported", "source": "test fixture",
+           "evidence_digest": "sha256:fixture"}
+    monkeypatch.setattr(memory_native, "catalog", lambda: {
+        "binding": {"model": "lab:q4", "kind": "ollama-schema-v1", "digest": "sha256:model"},
+        "more": False,
+        "revisions": [{"id": "sha256:revision", "active": True, "approved": True, "parent": "sha256:previous",
+                       "epoch": 2, "before": old, "claim": {**old, "value": "61 percent", "status": "verified"}}],
+    })
+    monkeypatch.setattr(memory_overlay, "snapshot", lambda: {
+        "ref": "main", "head": "sha256:native", "before": "sha256:parent", "epoch": 3,
+        "sites": [{"module": "layer.0", "changed": 1, "outputs": 3, "tensors": {"c": {}},
+                   "rows": [{"output": 0, "weight_l2": 0.125, "bias_delta": -0.25}]}],
+    })
+    output = io.StringIO()
+    console = Console(file=output, width=120, force_terminal=False)
+    monkeypatch.setattr(app.renderer, "info", console.print)
+    monkeypatch.setattr(app, "wait", lambda label, work: (True, work()))
+    picks = iter((("refresh", None), 0, 1, 2))
+    monkeypatch.setattr(app, "select", lambda *args, **kwargs: next(picks))
+    for _ in range(3):
+        app.command("/memory")
+    text = output.getvalue()
+    for expected in ("Capabilities", "lab:q4", "Native overlay", "-0.25", "42 percent → 61 percent", "test fixture"):
+        assert expected in text
+
+
 # ---- what a turn leaves on screen -------------------------------------------------------------------------------- #
 def renderer(width=100, **kw):
     buf = io.StringIO()

@@ -7,6 +7,17 @@
   const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 }).format;
   const time = (ms) => new Date(ms).toLocaleString();
 
+  function capabilities(target, { binding, workflow, overlay, claimsUnavailable, overlayUnavailable }) {
+    const items = el("dl", "memory-capabilities");
+    for (const [label, detail] of [
+      ["Scoped recall", binding ? binding.model : claimsUnavailable ? "Catalog unavailable" : "Catalog setup required"],
+      ["Workflow routing", workflow || "Requires a registered scope"],
+      ["Learned overlay", overlay ? `${overlay.ref} · epoch ${overlay.epoch}`
+        : overlayUnavailable ? "Overlay unavailable" : "Native store required"],
+    ]) items.append(el("dt", "", label), el("dd", "", detail));
+    target.replaceChildren(items);
+  }
+
   function claimHistory(target, data) {
     if (!data.binding) {
       target.replaceChildren(el("p", "lede", "Use /memory init in a conversation to create a claim catalog."));
@@ -94,6 +105,7 @@
     refresh.setAttribute("aria-label", "Refresh Neural Commits");
     refresh.append(icon("refresh"));
     const board = el("div", "memory-panel");
+    const support = el("div", "memory-content");
     const overlay = el("div", "memory-content");
     const catalog = el("div", "memory-content");
     const search = el("form", "memory-filter");
@@ -104,7 +116,8 @@
     field.setAttribute("aria-label", field.placeholder);
     const filter = el("button", "btn", "Filter");
     search.append(field, filter);
-    board.append(el("h3", "", "Native overlay"), overlay, el("h3", "", "Claim revisions"), search, catalog);
+    board.append(el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
+                 el("h3", "", "Claim revisions"), search, catalog);
     openDrawer("memory", "Neural Commits", [refresh], [board]);
     let scope = "", generation = 0, timer;
     const renders = new Map();
@@ -121,12 +134,18 @@
       clearTimeout(timer);
       if (!active()) return;
       const stamp = ++generation;
+      const params = new URLSearchParams({ scope });
+      if (view.session) params.set("session", view.session);
       const [claims, state] = await Promise.allSettled([
-        api(`/api/memory/catalog?scope=${encodeURIComponent(scope)}`), api("/api/memory/overlay"),
+        api(`/api/memory/catalog?${params}`), api("/api/memory/overlay"),
       ]);
       if (!active() || stamp !== generation) return;
       render(catalog, claims, claimHistory);
       render(overlay, state, overlayDiff);
+      render(support, { status: "fulfilled", value: {
+        binding: claims.value?.binding, workflow: claims.value?.workflow_scope, overlay: state.value?.overlay,
+        claimsUnavailable: claims.status === "rejected", overlayUnavailable: state.status === "rejected",
+      } }, capabilities);
       timer = setTimeout(load, document.hidden ? 15000 : 4000);
     }
     refresh.addEventListener("click", load);

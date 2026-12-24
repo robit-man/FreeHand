@@ -611,18 +611,18 @@ JSON settings, per-model overrides, archives, token estimates and the informatio
 ## Local Neural Commits memory
 
 `freehand-local` bundles the [Neural Commits adapter](https://github.com/robit-man/neural-commits-bridge).
-Launch Freehand normally and use `/memory` for status, `/memory init` to bind the current local Ollama
+Launch Freehand normally and use `/memory status` for status, `/memory init` to bind the current local Ollama
 model, or `/memory read lab/voltage` to read an approved claim. The adapter runs in the Freehand process.
 The first proposal can initialize the private catalog for the configured local Ollama model.
 An existing default companion catalog can be opened directly.
 
-Open **Neural Commits** in the browser sidebar or enter `/memory view` in the browser. This panel follows scoped claim
-revisions as they are staged, approved, or rolled back. It shows the active revision, scope epoch, and the recorded
-before and after values. Stock Ollama turns the selected revision into a constrained response using the same model
-digest.
+Enter `/memory` to open the inspector in the terminal or browser. The browser sidebar also has a **Neural Commits**
+button. Both views show the model binding, registered workflow scope, claim revisions, and native overlay changes.
+Select a revision to inspect its source and evidence, using **Ctrl+R** to refresh in the terminal. The browser
+refreshes while the panel is open. Stock Ollama serves the active claim through constrained decoding.
 
 To watch a qualified NC/1 overlay, set `FREEHAND_NEURAL_COMMITS_STORE` to its private store directory before starting
-`freehand web`. Set `FREEHAND_NEURAL_COMMITS_PYTHON` to the research environment's Python with `neural_commits` and
+Freehand. Set `FREEHAND_NEURAL_COMMITS_PYTHON` to the research environment's Python with `neural_commits` and
 NumPy installed. The optional `FREEHAND_NEURAL_COMMITS_REF` selects a branch and defaults to `main`. The panel shows
 the effective weight-row L2 change and signed bias change by output index at each affected site. These are overlay
 deltas relative to the previous ref or parent. The base checkpoint stays frozen.
