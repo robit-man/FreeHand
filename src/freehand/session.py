@@ -1136,6 +1136,12 @@ def advertise_tools(agent: Any) -> None:
     if agent.items and agent.meta.get("tool_skill_advertised") != str(TOOL_SKILL):
         agent.notes.append(f"[harness] Read {TOOL_SKILL} when creating or recalling reusable tools.")
     agent.meta["tool_skill_advertised"] = str(TOOL_SKILL)
+    if agent.items and agent.meta.get("runtime_commands_advertised") is not True:
+        agent.notes.append(
+            f"[harness] The Freehand runtime answers to `{own_command()}` from your bash tool: agents "
+            "(local workers), memory (Neural Commits claims), skills, mcp, sessions, trace, computer, "
+            "stats, models, status, update, check. Any of them takes --help for its exact surface.")
+        agent.meta["runtime_commands_advertised"] = True
 
 
 def _model_invocation(value: str | None) -> bool:

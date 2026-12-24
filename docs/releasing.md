@@ -104,6 +104,10 @@ Do not treat local partial test results or dependency-audit success as a substit
 
 ## Freehand-local npm release
 
+Start from the current `origin/main` and reconcile any divergent commits before preparing a release. Follow the
+[sync and release checklist](../AGENTS.md#sync-and-release-freehand-local) to complete the GitHub push in the same
+delivery as the npm publish.
+
 Publish the fork's `freehand-local` package from the tarball built at the verified release commit. During the 0.1.9
 release, npm returned `401` with a valid token because a project `.npmrc` supplied a different registry credential.
 `--userconfig` selects the user config file, and npm can still apply a higher-priority project config. An absolute

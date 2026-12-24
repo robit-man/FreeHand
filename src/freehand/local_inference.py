@@ -51,10 +51,96 @@ DIRECT_GPU_RESERVE = 1536
 DIRECT_RAM_RESERVE = 2048
 
 
-def server_binary() -> str | None:
+# GGUF architectures the stock accelerated llama.cpp build predates, mapped to the conventional
+# backend cache directory under ~/.cache (<dir>/build/bin/llama-server). Resolution order:
+# FREEHAND_LLAMA_SERVER override -> the arch-hinted build (auto-injected from a backend package on
+# first use) -> the stock a100 cache build -> PATH. The table is the general seam: a future
+# architecture needs only a hint entry and a matching package, no further code changes.
+ARCH_BACKEND_HINTS = {"dory2": "llama.cpp-dory"}
+
+# Parallel context slots for the shared local llama-server, mirroring Ollama's native
+# parallel sessions: one warm model instance serves concurrent Freehand sessions, and
+# -c sizes the total pool that the slots split (llama-server: per-slot ctx = -c / -np).
+def num_parallel_slots() -> int:
+    try:
+        value = int(os.environ.get("FREEHAND_LLAMA_NUM_PARALLEL", "2") or 1)
+    except ValueError:
+        value = 1
+    return max(1, min(value, 16))
+
+
+def _binary_knows_arch(binary: str, arch: str) -> bool:
+    """Probe a llama.cpp build (the shim plus its adjacent llama backend library) for an architecture."""
+    if not arch:
+        return True
+    needle = arch.encode()
+    for path in (Path(binary), *sorted(Path(binary).parent.glob("libllama.so*"))[:2]):
+        try:
+            if needle in path.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _find_backend_package() -> Path | None:
+    """Locate a backend package: the FREEHAND_BACKEND_PACKAGE override or the conventional cache directory."""
+    env = os.environ.get("FREEHAND_BACKEND_PACKAGE")
+    if env:
+        path = Path(os.path.expanduser(env))
+        if path.is_dir() and (path / "payload").is_dir():
+            return path
+        if path.is_file():
+            return path
+    directory = Path.home() / ".cache" / "freehand-backends"
+    if directory.is_dir():
+        for entry in sorted(directory.iterdir()):
+            if entry.name.endswith(".tar.gz"):
+                return entry
+    return None
+
+
+def _ensure_arch_backend(hint: str, arch: str) -> str | None:
+    """Resolve the llama.cpp build that knows *arch*, auto-injecting it from a backend package."""
+    binary = Path.home() / ".cache" / hint / "build" / "bin" / "llama-server"
+    if binary.is_file() and _binary_knows_arch(binary, arch):
+        return str(binary)
+    package = _find_backend_package()
+    if package is None:
+        return str(binary) if binary.is_file() else None
+    sources: list[Path] = []
+    with contextlib.ExitStack() as stack:
+        if package.is_dir():
+            payload = package / "payload"
+            sources = [f for f in payload.iterdir() if f.is_file()] if payload.is_dir() else []
+        else:
+            import tarfile
+            import tempfile
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            with tarfile.open(package, "r:gz") as archive:
+                members = [m for m in archive.getmembers()
+                           if m.isfile() and (m.name == "payload/llama-server" or
+                                              (m.name.startswith("payload/") and ".so" in Path(m.name).name
+                                               and m.name.count("/") == 1))]
+                archive.extractall(tmp, members=members, filter="tar")
+            sources = [f for f in (tmp / "payload").glob("*") if f.is_file()]
+        if not sources:
+            return str(binary) if binary.is_file() else None
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        for source in sources:
+            shutil.copy2(source, binary.parent / source.name)
+    return str(binary) if binary.is_file() and _binary_knows_arch(binary, arch) else None
+
+
+def server_binary(arch: str = "") -> str | None:
     configured = os.environ.get("FREEHAND_LLAMA_SERVER")
     if configured:
         return shutil.which(os.path.expanduser(configured))
+    hint = ARCH_BACKEND_HINTS.get(arch)
+    if hint:
+        backend = _ensure_arch_backend(hint, arch)
+        if backend:
+            return backend
     cached = Path.home() / ".cache/llama.cpp-a100/build/bin/llama-server"
     binary = shutil.which("llama-server") or shutil.which(str(cached))
     if binary:
@@ -231,10 +317,16 @@ def report(agent: Any, message: str, *, warning: bool = False) -> None:
 
 @contextlib.contextmanager
 def model_lock(agent: Any, weights: Path | None = None) -> Iterator[None]:
-    """Serialize turns for the same weights, and direct launches for the local CUDA device."""
+    """Bound waits for the same weights or for the direct CUDA device."""
     root = auth.home() / "local-inference" if weights is not None else Path.home() / ".cache/freehand/local-inference"
     root.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(os.fsencode(weights.resolve())).hexdigest() if weights is not None else "direct-cuda"
+    target = "the same local model" if weights is not None else "the local GPU"
+    try:
+        seconds = float(os.environ.get("FREEHAND_LOCAL_INFERENCE_LOCK_WAIT", "180"))
+    except ValueError:
+        seconds = 180.0
+    deadline = time.monotonic() + seconds if seconds > 0 and math.isfinite(seconds) else float("inf")
     with (root / f"{key}.lock").open("a") as lock:
         waiting = False
         while True:
@@ -242,8 +334,9 @@ def model_lock(agent: Any, weights: Path | None = None) -> Iterator[None]:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Unavailable(f"another Freehand turn still holds the lock for {target} after {seconds:g}s")
                 if not waiting:
-                    target = "the same local model" if weights is not None else "the local GPU"
                     report(agent, f"Waiting for another Freehand turn using {target}.")
                     waiting = True
                 agent._sleep(0.25)
@@ -276,7 +369,7 @@ def gpu_scope(data: dict, files: list[Path], info: dict, context: int) -> list[s
     dim_k = info.get(f"{arch}.attention.key_length", 0)
     dim_v = info.get(f"{arch}.attention.value_length", 0)
     dimensions = (layers, heads, dim_k, dim_v)
-    kv = (layers * heads * (dim_k + dim_v) * context * 1.0625 / 1048576
+    kv = (layers * heads * (dim_k + dim_v) * context * num_parallel_slots() * 1.0625 / 1048576
           if all(type(value) is int and value > 0 for value in dimensions) else 0)
     scope, capacity = [], 0
     for gpu in sorted(capacities, key=capacities.get, reverse=True):
@@ -321,7 +414,7 @@ def shared_plan(discovered: dict, status: dict, model: str, weights: Path,
     # The metadata gives an upper estimate for hybrid attention models. An actual fit probe inside a lease
     # decides how much context fits; the budget may be larger than the observed allocation.
     layers, heads, dim_k, dim_v = dimensions
-    kv = (math.ceil(layers * heads * (dim_k + dim_v) * context * 1.0625 / 1048576)
+    kv = (math.ceil(layers * heads * (dim_k + dim_v) * context * num_parallel_slots() * 1.0625 / 1048576)
           if all(type(value) is int and value > 0 for value in dimensions) else 0)
     estimate = model_mib + kv + 8192
     candidates = []
@@ -363,8 +456,9 @@ def fit_memory(fit: str, args: list[str], context: int) -> tuple[int, int, int]:
 def shared_worker(budget: int, native_context: int, fit: str, args: list[str]) -> None:
     """Run *inside* the foreground broker lease. Pin a measured fixed context before any weights are loaded."""
     margin = 4096  # CUDA runtime, speculative output, graph variability and rounding beyond the fit report.
-    context = int(argument(args, "-c") or 0) or native_context
-    minimum = min(context, 4096)
+    # -c carries the total slot pool (per-session context × FREEHAND_LLAMA_NUM_PARALLEL).
+    context = int(argument(args, "-c") or 0) or native_context * num_parallel_slots()
+    minimum = min(context, 4096 * num_parallel_slots())
     for _ in range(5):
         weights, kv, compute = fit_memory(fit, args, context)
         projected = weights + kv + compute + margin
@@ -542,6 +636,7 @@ def launch_args(binary: str, help_text: str, files: list[Path], model: str, cont
                 direct_batch: int = 64, cpu_projector: bool = False) -> list[str]:
     # The broker exposes the reserved UUIDs as local CUDA device ordinals.
     devices = ",".join(scope if direct_cache else [f"CUDA{i}" for i in range(len(scope))])
+    slots = 1 if direct_cache else num_parallel_slots()
     batch, ubatch = (direct_batch, direct_batch) if direct_cache else (4096, 1024)
     # The verifier adds the sampled token to the same batch as the draft.
     draft_max = min(64, batch - 1, ubatch - 1, (context - 1) if context else 64)
@@ -550,7 +645,8 @@ def launch_args(binary: str, help_text: str, files: list[Path], model: str, cont
     cache = direct_cache or "q8_0"
     args = [binary, "-m", str(files[0]), "--alias", model, "--device", devices,
             "-ngl", "auto" if direct_cache else "all", "--split-mode", "layer",
-            "--fit", "on", "-fa", "on", "-c", str(context), "-np", "1", "-b", str(batch), "-ub", str(ubatch),
+            "--fit", "on", "-fa", "on", "-c", str(context * slots), "-np", str(slots),
+            "-b", str(batch), "-ub", str(ubatch),
             "-ctk", cache, "-ctv", cache, "--spec-type", "ngram-mod", "--spec-ngram-mod-n-max", str(draft_max),
             "--jinja", "--metrics", "--slots", "--no-context-shift", "--host", "127.0.0.1", "--port", str(port)]
     if draft_max < 48:
@@ -813,7 +909,17 @@ def accelerated(agent: Any) -> Iterator[None]:
     if workflow_scope is not None and workflow_scope(cfg["api_base"]):
         yield
         return
-    binary = server_binary()
+    model = str(cfg["model"])
+    binary = None
+    files: list[Path] = []
+    info: dict = {}
+    try:
+        files, info = model_files(model)
+        arch = str(info.get("general.architecture") or "")
+        binary = server_binary(arch)
+    except (Unavailable, OSError, http.client.HTTPException, ValueError, KeyError, TypeError,
+            AttributeError) as exc:
+        report(agent, f"Accelerated local inference unavailable ({exc}); using Ollama.", warning=True)
     if not binary:
         yield
         return
@@ -823,31 +929,35 @@ def accelerated(agent: Any) -> Iterator[None]:
     locks = contextlib.ExitStack()
     try:
         try:
-            model = str(cfg["model"])
             help_text = server_help(binary)
-            files, info = model_files(model)
+            if arch in ARCH_BACKEND_HINTS and not _binary_knows_arch(binary, arch):
+                raise Unavailable(f"{arch} needs a llama.cpp backend newer than the stock build; "
+                                  "install a backend package or set FREEHAND_LLAMA_SERVER")
             weights = files[0].resolve()
-            locks.enter_context(model_lock(agent, files[0]))
-            trained = info.get(f"{info.get('general.architecture', '')}.context_length")
+            projector = files[1].resolve() if len(files) == 2 else None
+            trained = info.get(f"{arch}.context_length")
             trained = trained if type(trained) is int and trained > 0 else 0
             requested = cfg.get("context_window")
             requested = requested if type(requested) is int and requested > 0 else 0
             if requested and trained:
                 requested = min(requested, trained)
-            direct = False
             resident = None
             try:
                 discovered = discovery()
             except BrokerAbsent:
-                direct = True
-            if direct:
+                locks.enter_context(model_lock(agent, weights))
                 locks.enter_context(model_lock(agent))
                 process, port, props = launch_direct(agent, binary, help_text, files, model, info, requested, trained)
                 effective = effective_config({**cfg, "max_output_tokens": cfg.get("max_output_tokens") or 8192},
                                              f"http://127.0.0.1:{port}", props)
             else:
                 status = broker_status()
-                resident = existing_server(status, files[0], files[1].resolve() if len(files) == 2 else None)
+                resident = existing_server(status, weights, projector)
+                if resident is None:
+                    # A resident broker-managed server can be shared without waiting for its owner.
+                    locks.enter_context(model_lock(agent, weights))
+                    discovered, status = discovery(), broker_status()
+                    resident = existing_server(status, weights, projector)
             if resident is not None:
                 port, props = resident
                 try:

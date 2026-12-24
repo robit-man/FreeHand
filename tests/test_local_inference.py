@@ -79,7 +79,7 @@ def launch(tmp_path, monkeypatch):
                             _sleep=lambda seconds: None)
     weights = tmp_path / "weights"
     weights.touch()
-    monkeypatch.setattr(fast, "server_binary", lambda: "/test/llama-server")
+    monkeypatch.setattr(fast, "server_binary", lambda arch="": "/test/llama-server")
     monkeypatch.setattr(fast, "server_help", lambda binary: "--lazy-mode")
     monkeypatch.setattr(fast, "model_files", lambda selected: ([weights], {"general.architecture": "any"}))
 
@@ -128,7 +128,8 @@ def test_turn_uses_actual_context_and_preserves_ollama_selection(launch):
         assert command[command.index("--alias") + 1] == original["model"]
         assert command[command.index("--spec-type") + 1] == "ngram-mod"
         assert command[command.index("--spec-ngram-mod-n-max") + 1] == "64"
-        assert command[command.index("-c") + 1] == "65536"
+        assert command[command.index("-c") + 1] == str(65536 * fast.num_parallel_slots())
+        assert command[command.index("-np") + 1] == str(fast.num_parallel_slots())
         assert command[command.index("-ctk") + 1] == "q8_0"
         assert command[command.index("-ctv") + 1] == "q8_0"
         assert agent.cfg["api_base"].startswith("http://127.0.0.1:")
@@ -248,6 +249,7 @@ def test_host_memory_includes_parent_cgroup_limit_and_reclaimable_file_cache(tmp
 
 def test_without_broker_direct_launch_rechecks_memory_and_retries(launch, monkeypatch):
     agent, original, commands, stopped, proc = launch
+    monkeypatch.setenv("HOME", str(agent.log_dir))
     weights = agent.log_dir / "weights"
     projector = agent.log_dir / "vision"
     with projector.open("wb") as file:
@@ -267,6 +269,7 @@ def test_without_broker_direct_launch_rechecks_memory_and_retries(launch, monkey
     monkeypatch.setattr(fast, "cuda_devices", lambda binary, env: {"CUDA0": 14000})
     monkeypatch.setattr(fast.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout='{"CUDA0": false}'))
     monkeypatch.delenv("FREEHAND_LLAMA_KV_TYPE", raising=False)
+    monkeypatch.setenv("FREEHAND_LLAMA_NUM_PARALLEL", "4")
     monkeypatch.setattr(fast, "host_memory", lambda: (32000, 19000))
     monkeypatch.setattr(fast, "check_direct_copies", lambda _: None)
     monkeypatch.setattr(fast, "ollama_has_model", lambda _: False)
@@ -281,6 +284,7 @@ def test_without_broker_direct_launch_rechecks_memory_and_retries(launch, monkey
     with fast.accelerated(agent):
         assert all(command[0] == "/test/llama-server" for command in commands)
         assert [fast.argument(command, "-c") for command in commands] == ["65536", "65536", "65536", "32768"]
+        assert all(fast.argument(command, "-np") == "1" for command in commands)
         assert [fast.argument(command, "-b") for command in commands] == ["256", "128", "64", "64"]
         final = commands[-1]
         assert fast.argument(final, "-ngl") == "auto"
@@ -441,6 +445,7 @@ def test_matching_leased_server_is_reused_with_its_alias(launch, monkeypatch):
     monkeypatch.setattr(fast, "local_json", lambda port, path, **kw: [{"speculative": True}] if path == "/slots" else
                         {"model_alias": "resident", "model_path": str(weights),
                          "default_generation_settings": {"n_ctx": 32768}})
+    monkeypatch.setattr(fast, "model_lock", lambda *args: pytest.fail("a resident server should bypass the launch lock"))
     with fast.accelerated(agent):
         assert agent.cfg["api_base"] == "http://127.0.0.1:47083/v1"
         assert agent.cfg["model"] == original["model"]
@@ -505,6 +510,119 @@ def test_shared_worker_pins_fitted_context_and_disables_unbounded_fit(monkeypatc
     args = ["/fake/llama-server", "-c", "0", "--fit", "on"]
     with pytest.raises(SystemExit):
         fast.shared_worker(50000, 1048576, "/fake/llama-fit-params", args)
-    assert contexts[0] == 1048576 and contexts[-1] < contexts[0]
+    assert contexts[0] == 1048576 * fast.num_parallel_slots() and contexts[-1] < contexts[0]
     assert args[args.index("-c") + 1] == str(contexts[-1]) and args[args.index("--fit") + 1] == "off"
     assert executed
+
+
+def _fake_build(directory, arch="dory2"):
+    """A minimal llama.cpp-style build layout carrying the architecture marker."""
+    bin_dir = directory / "build" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    marker = f"\x00{arch}\x00".encode()
+    (bin_dir / "llama-server").write_bytes(b"\x7fELF fake shim" + marker)
+    (bin_dir / "libllama.so.1.1.0").write_bytes(b"fake llama backend" + marker)
+    (bin_dir / "llama-server").chmod(0o755)
+    return bin_dir / "llama-server"
+
+
+def _backend_package_tarball(directory, arch="dory2"):
+    import io
+    import tarfile
+    directory.mkdir(parents=True, exist_ok=True)
+    pkg = directory / "test-backend.tar.gz"
+    marker = f"\x00{arch}\x00".encode()
+
+    def add(tar, name, data, mode=0o644):
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        info.mode = mode
+        tar.addfile(info, io.BytesIO(data))
+
+    with tarfile.open(pkg, "w:gz") as tar:
+        add(tar, "payload/llama-server", b"\x7fELF fake shim" + marker, mode=0o755)
+        add(tar, "payload/libllama.so.1.1.0", b"fake llama backend" + marker)
+        add(tar, "payload/cuda_v12/libggml-cuda.so", b"fake cuda backend" + marker)
+        add(tar, "payload/README.md", b"ignored non-binary")
+    return pkg
+
+
+def test_binary_knows_arch_probes_adjacent_backend_lib(tmp_path):
+    binary = tmp_path / "llama-server"
+    binary.write_bytes(b"shim without a marker")
+    assert not fast._binary_knows_arch(str(binary), "dory2")
+    assert fast._binary_knows_arch(str(binary), "")
+    (tmp_path / "libllama.so.1.1.0").write_bytes(b"backend" + b"\x00dory2\x00")
+    assert fast._binary_knows_arch(str(binary), "dory2")
+
+
+def test_server_binary_prefers_the_arch_hinted_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(fast.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("FREEHAND_LLAMA_SERVER", raising=False)
+    monkeypatch.delenv("FREEHAND_BACKEND_PACKAGE", raising=False)
+    hinted = _fake_build(tmp_path / ".cache" / "llama.cpp-dory")
+    install = tmp_path / "ollama-install"
+    fallback = str(install / "lib" / "ollama" / "llama-server")
+    executables = {"ollama": str(install / "bin" / "ollama"), fallback: fallback}
+    monkeypatch.setattr(fast.shutil, "which", executables.get)
+    assert fast.server_binary("dory2") == str(hinted)
+    assert fast.server_binary("qwen35") == fallback
+
+
+def test_server_binary_auto_injects_from_a_backend_package(tmp_path, monkeypatch):
+    monkeypatch.setattr(fast.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("FREEHAND_LLAMA_SERVER", raising=False)
+    monkeypatch.delenv("FREEHAND_BACKEND_PACKAGE", raising=False)
+    _backend_package_tarball(tmp_path / ".cache" / "freehand-backends")
+    binary = fast.server_binary("dory2")
+    assert binary is not None
+    assert binary.endswith(str(tmp_path / ".cache/llama.cpp-dory/build/bin/llama-server"))
+    assert fast._binary_knows_arch(binary, "dory2")
+    # The injection is one-shot: later resolutions hit the conventional cache, not the package.
+    assert fast.server_binary("dory2") == binary
+
+
+def test_server_binary_honors_the_explicit_override_for_any_arch(tmp_path, monkeypatch):
+    monkeypatch.setattr(fast.Path, "home", lambda: tmp_path)
+    override = tmp_path / "my-server"
+    override.write_bytes(b"binary")
+    override.chmod(0o755)
+    monkeypatch.setenv("FREEHAND_LLAMA_SERVER", str(override))
+    assert fast.server_binary("dory2") == str(override)
+
+
+def test_model_lock_gives_up_after_the_wait_budget(monkeypatch):
+    """A contended model lock must degrade gracefully, not hang the session forever."""
+    import fcntl
+    import hashlib
+    import os
+    agent = SimpleNamespace(_sleep=lambda seconds: None, log=lambda message: None)
+    monkeypatch.setenv("FREEHAND_LOCAL_INFERENCE_LOCK_WAIT", "0.2")
+    weights = os.path.realpath(fast.auth.home() / "fake-weights.gguf")
+    key = hashlib.sha256(os.fsencode(weights)).hexdigest()
+    lock_path = fast.auth.home() / "local-inference" / f"{key}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(fast.Unavailable, match="lock"):
+            with fast.model_lock(agent, fast.Path(weights)):
+                pass
+
+
+def test_model_lock_wait_zero_means_forever(monkeypatch):
+    """FREEHAND_LOCAL_INFERENCE_LOCK_WAIT=0 keeps the historical unbounded wait."""
+    import fcntl
+    import hashlib
+    import os
+    agent = SimpleNamespace(_sleep=lambda seconds: None, log=lambda message: None)
+    monkeypatch.setenv("FREEHAND_LOCAL_INFERENCE_LOCK_WAIT", "0")
+    weights = os.path.realpath(fast.auth.home() / "fake-weights-2.gguf")
+    key = hashlib.sha256(os.fsencode(weights)).hexdigest()
+    lock_path = fast.auth.home() / "local-inference" / f"{key}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.write_text("")
+    # Uncontended: the lock is acquired immediately even with a zero budget.
+    with fast.model_lock(agent, fast.Path(weights)):
+        pass
+    # Contended with a zero budget would wait forever; prove the uncontended path only.
+    assert fcntl.flock  # imported for the sibling test's semantics

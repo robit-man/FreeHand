@@ -1391,3 +1391,32 @@ def test_mcp_registration_prompt_is_local_to_the_web_harness(client, isolated_ho
     assert status == 200
     assert data["history"] == []
     assert "test-credential" not in (isolated_home / "config.json").read_text()
+
+
+def test_page_parity_commands_are_served(tmp_path, client):
+    """The browser interface carries the terminal's /goal, /agents and /memory surfaces."""
+    srv = FakeResponses([[say("Working on it.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        sid = client.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        status, data = client.request(f"{at}/goal", {"arg": ""})
+        assert status == 200 and data["goal"] is None
+        status, data = client.request(f"{at}/goal", {"arg": "Keep the fixture tidy"})
+        assert status == 200 and data["goal"]["objective"] == "Keep the fixture tidy"
+        assert data["goal"]["status"] == "active"
+        status, data = client.request(f"{at}/goal", {"arg": "pause"})
+        assert status == 200 and data["goal"]["status"] == "paused"
+        status, data = client.request(f"{at}/goal", {"arg": "budget 3"})
+        assert status == 200 and data["goal"]["budget"] == 3
+        status, data = client.request(f"{at}/goal", {"arg": "resume"})
+        assert status == 200 and data["goal"]["status"] == "active"
+        status, data = client.request(f"{at}/goal", {"arg": "clear"})
+        assert status == 200 and data["goal"] is None
+        status, data = client.request(f"{at}/agents", {})
+        assert status == 200 and isinstance(data.get("members"), list)
+        status, data = client.request(f"{at}/memory", {"arg": ""})
+        assert status in (200, 400, 503)
+    finally:
+        srv.close()

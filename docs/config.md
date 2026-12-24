@@ -87,12 +87,16 @@ API, which lets outstanding requests finish. A different resident Ollama model k
 | `FREEHAND_LLAMA_FIT_PARAMS` | Optional path to compatible `llama-fit-params` for sharing GPU memory. Defaults to a sibling of llama-server or PATH. |
 | `FREEHAND_LLAMA_GPU_UUIDS` | Optional comma-separated exact GPU UUIDs. Otherwise Freehand selects a scope from the broker's eligible devices using model size and context. |
 | `FREEHAND_LLAMA_KV_TYPE` | KV cache type for direct CUDA launches. Defaults to `f16`. Use `q8_0` or `q4_0` with a llama.cpp build and model that support that cache type. |
+| `FREEHAND_LLAMA_NUM_PARALLEL` | Slot count for broker-managed llama-server (default `2`, maximum 16). |
+| `FREEHAND_LOCAL_INFERENCE_LOCK_WAIT` | Lock timeout in seconds (default `180`; `0` waits indefinitely). |
+| `FREEHAND_BACKEND_PACKAGE` | Backend package (tarball or directory with `payload/`) auto-injected for architectures the stock build predates — e.g. `dory2`. Default search also covers `~/.cache/freehand-backends/*.tar.gz`, resolving into `~/.cache/llama.cpp-dory/build/bin/`. |
 
 The server must support `--spec-type ngram-mod`, `--spec-ngram-mod-n-max`, `--fit` and Jinja templates. Freehand
 probes those options before starting a server. Launch details are recorded in the session's `log/local-inference.log`.
 Freehand checks server health, the speculative slot, and the active lease on brokered hosts before sending a
 prompt. Freehand can reuse a matching speculative server with a verified GPU lease. The terminal reports
-which backend it is using.
+which backend it is using. Concurrent sessions can share the broker-managed server's context slots. A direct CUDA
+launch budgets memory for one slot. If a launch lock times out, Freehand reports it and uses Ollama.
 Reasoning effort is fitted to the live chat template's supported levels for accelerated calls.
 
 ### Models settings (web and desktop)

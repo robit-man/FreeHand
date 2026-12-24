@@ -27,11 +27,18 @@ uv run --no-project --python 3.9 python -I -c \
 When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm run test:build-deps`, and
 `npm run test:updates` inside `desktop/`.
 
-## npm releases
+## Sync and release Freehand Local
 
-Every delivery to this fork's `origin/main` includes a new `freehand-local` npm release. Build the tarball
-from the exact versioned commit, publish it, and verify the public `latest` tag and a clean install before
-pushing that commit to `main`. Keep the release commit local while npm publication or verification is blocked.
+1. Fetch `origin/main` before starting work. On a clean `main`, pull with `git pull --ff-only origin main`. If
+   histories have diverged, reconcile both sides before preparing the release.
+2. Test and commit the changes, then commit the release version. Build the npm tarball from that exact commit.
+   Before publishing, fetch `origin/main` again. If GitHub advanced, integrate and reverify those changes first.
+3. Publish `freehand-local` and verify its public `latest` tag and a clean install. Push that same commit to
+   `origin/main` in the same delivery, then confirm GitHub has it. A successful npm publish alone leaves the
+   delivery incomplete. If the remote advances after publication, reconcile it and use a fresh release version
+   for the merged commit.
+
+Keep the release commit local while npm publication or verification is blocked.
 
 Follow the [`freehand-local` npm release procedure](docs/releasing.md#freehand-local-npm-release). Run `npm whoami`
 and `npm publish` from the same temporary directory outside the checkout with explicit `--registry` and
@@ -71,4 +78,4 @@ authentication or asking for a replacement token.
 - After implementing a feature and verifying that its tests pass, commit your changes for that feature.
 - Commit only your own changes; leave unrelated or pre-existing changes untouched unless explicitly asked to
   include them.
-- Do not push or tag unless asked.
+- A requested Freehand Local release includes the push to `origin/main` above. Other pushes and tags require a request.
