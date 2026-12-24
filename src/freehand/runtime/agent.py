@@ -1608,8 +1608,10 @@ class Agent:
             keep = min(keep, budget // 2) * min(rough, before) // max(1, before)
             for candidate in dict.fromkeys((keep, keep // 2, 0)):
                 prepared = _compaction.prepare(self.items, candidate)
-                if prepared and _compaction.context_tokens(self, prepared["kept"]) < budget * 3 // 4:
-                    break
+                if prepared:
+                    kept_tokens = _compaction.context_tokens(self, prepared["kept"])
+                    if kept_tokens < budget * 3 // 4:
+                        break
             else:
                 prepared = None
         else:
@@ -1630,9 +1632,13 @@ class Agent:
             tasks = [(prepared["history"], prepared["previous"], False)]
             if prepared["prefix"]:
                 tasks.append((prepared["prefix"], "", True))
+            tasks = [task for task in tasks if task[0] or task[1]]
+            # The combined summaries and retained messages need to fit the next working request.
+            summary_budget = None
+            if budget is not None:
+                wrapper = _compaction.estimate(_compaction.PREFIX + _compaction.SUFFIX)
+                summary_budget = (budget - kept_tokens - wrapper) // len(tasks)
             for messages, previous, split in tasks:
-                if not messages and not previous:
-                    continue
                 content = _compaction.prompt(messages, self.provider, previous, split)
                 request.items = [self.provider.user([{"type": "input_text", "text": content}])]
                 extra = dict(original_cfg.get("request_extra") or {})
@@ -1644,8 +1650,8 @@ class Agent:
                 cap = int(original_cfg.get("max_output_tokens") or 16384)
                 if window:
                     cap = min(cap, window - _compaction.context_tokens(request) - 1024)
-                if budget is not None:
-                    cap = min(cap, max(256, budget // 8))
+                if summary_budget is not None:
+                    cap = min(cap, summary_budget)
                 if cap < 256:
                     raise ValueError("not enough context space to generate a summary")
                 request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",

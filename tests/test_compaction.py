@@ -442,6 +442,14 @@ def test_fallback_bounds_default_retention_for_small_unmeasured_windows(tmp_path
     a.cfg["compaction"] = {"enabled": False}
     original = copy.deepcopy(a.items)
     seen = summarizing(a)
+    respond = a.call_model
+
+    def respond_with_budget_check():
+        if a._compacting:
+            assert a._summary_request.cfg["max_output_tokens"] > 768
+        return respond()
+
+    a.call_model = respond_with_budget_check
     assert a.measure_context is None and c.prepare(a.items, c.DEFAULTS["keep_recent_tokens"]) is None
     assert not a.compact_context(before=4096)
     assert seen == []
