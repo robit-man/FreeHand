@@ -666,5 +666,4 @@ ordinary Freehand usage.
 
 To build a development tarball with a local bridge commit, pass
 `--bridge-source /path/to/neural-commits-bridge --bridge-commit FULL_SHA` to
-`scripts/build-npm.py`. The public release procedure uses the released bridge
-pin in that script.
+`scripts/build-npm.py`. The public release procedure uses the checksummed bridge source archive pinned in that script.

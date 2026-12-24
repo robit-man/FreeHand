@@ -2,6 +2,7 @@
 """Build the freehand-local npm tarball from this checkout's Python wheel."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -10,9 +11,9 @@ import subprocess
 import tempfile
 
 
-MEMORY_REPO = "https://github.com/robit-man/neural-commits-bridge.git"
-MEMORY_TAG = "v0.2.0"
-MEMORY_COMMIT = "94c6c94894508f613d4bfb157067670382e95792"
+MEMORY_ARCHIVE = "vendor/neural-commits-bridge-0.3.0.tar.gz"
+MEMORY_COMMIT = "9909b9412fa010d5518f2161ebc0eade8811a88d"
+MEMORY_ARCHIVE_SHA256 = "35744d5b0c9a6ab4420c68ddf548326debb1be660adcbd70c21e1d31b211179b"
 README_HEADER = "freehand-local-header.svg"
 
 
@@ -37,13 +38,17 @@ def main() -> None:
             subprocess.run(["git", "clone", "--quiet", "--no-checkout", str(args.bridge_source.resolve()),
                             dependency], cwd=root, check=True)
             subprocess.run(["git", "checkout", "--quiet", "--detach", args.bridge_commit], cwd=dependency, check=True)
+            actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dependency, text=True).strip()
+            if actual != args.bridge_commit:
+                raise RuntimeError("The requested Neural Commits source revision differs.")
+            bridge = Path(dependency)
         else:
-            subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", MEMORY_TAG,
-                            MEMORY_REPO, dependency], cwd=root, check=True)
-        actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dependency, text=True).strip()
-        if actual != (args.bridge_commit or MEMORY_COMMIT):
-            raise RuntimeError("The pinned Neural Commits source revision differs.")
-        subprocess.run(["uv", "build", "--wheel", "--out-dir", str(package)], cwd=dependency, check=True)
+            archive = root / MEMORY_ARCHIVE
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != MEMORY_ARCHIVE_SHA256:
+                raise RuntimeError(f"The Neural Commits source archive differs from the pin at {MEMORY_COMMIT}.")
+            shutil.unpack_archive(archive, dependency)
+            bridge, = Path(dependency).iterdir()
+        subprocess.run(["uv", "build", "--wheel", "--out-dir", str(package)], cwd=bridge, check=True)
         adapter, = package.glob("neural_commits_bridge-*.whl")
         subprocess.run(["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--format", "requirements-txt",
                         "--output-file", str(package / "requirements.txt"), "--quiet"], cwd=root, check=True)

@@ -70,7 +70,7 @@ sessions emit the scope with their turn-completion hook so a workflow verifier c
 
 Use `freehand memory transfer` or the **Neural Commits** web drawer to
 inspect captured decisions, outcomes, and runtime-confirmed applications.
-Transfer-capable bridge builds capture locally for all configured providers.
-Native application additionally uses a separately installed compatible runtime
+Freehand captures observations locally for all configured providers.
+The native transfer preview uses a separately installed compatible runtime
 with an independently approved revision. See the
 [Freehand usage guide](https://github.com/robit-man/FreeHand/blob/main/docs/usage.md#native-behavior-transfer).
