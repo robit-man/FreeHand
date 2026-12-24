@@ -1183,6 +1183,7 @@ def test_neural_transfer_shows_observed_web_turn(tmp_path, isolated_home, chrome
         chrome_page.eval("document.querySelector('#memory-panel').click()")
         chrome_page.wait_for("document.querySelector('.memory-panel')?.innerText.includes('Decision observed')")
         assert chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Run replied')")
+        assert chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Recording activity')")
         assert not chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Revision applied')")
         assert not chrome_page.exceptions
     finally:

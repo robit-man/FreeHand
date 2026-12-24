@@ -221,8 +221,19 @@
       el("p", "lede", "Recorded from session journals. Commit approval requires verified outcomes."), list);
   }
 
-  function transferHistory(target, { runs }) {
+  function transferHistory(target, { runs, engine }) {
     target.replaceChildren();
+    if (!runs.length && !engine) return;
+    target.append(el("h3", "", "Behavior transfer"));
+    if (engine?.state === "available") {
+      const count = engine.approved === 1 ? "approved revision" : "approved revisions";
+      target.append(el("p", "lede", `${engine.model} · ${number(engine.context)} context · ${engine.approved} ${count}`));
+      if (!engine.automatic_verification) target.append(el("p", "lede", "Awaiting an independent verifier."));
+    } else if (engine?.state === "observing") {
+      target.append(el("p", "lede", "Recording activity. Start a compatible local engine to qualify and apply revisions."));
+    } else if (engine?.state === "disabled") {
+      target.append(el("p", "lede", "Behavior transfer is disabled."));
+    }
     if (!runs.length) return;
     const timeline = el("ol", "memory-timeline");
     for (const run of runs) {
@@ -243,7 +254,7 @@
       }
       timeline.append(row);
     }
-    target.append(el("h3", "", "Behavior transfer"), timeline);
+    target.append(timeline);
   }
 
   function open() {
@@ -287,7 +298,7 @@
       const params = new URLSearchParams({ scope });
       if (view.session) params.set("session", view.session);
       const records = Promise.allSettled([api("/api/memory/benchmarks"), api("/api/memory/activity"),
-        api("/api/memory/transfer")]).then(([results, runs, transfers]) => {
+        api("/api/memory/transfer?" + params)]).then(([results, runs, transfers]) => {
           if (!active() || stamp !== generation) return;
           render(benchmarks, results, benchmarkHistory);
           render(activity, runs, activityHistory);

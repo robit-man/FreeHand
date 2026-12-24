@@ -122,8 +122,9 @@ def test_standalone_engine_replays_offline_turn_and_serves_before_admission(tmp_
         example._req += 1
         example.transfer_record("outcome", "error")
     runtime = SimpleNamespace(source=example.cfg["api_base"], model="qwen", origin="http://127.0.0.1:58010",
-                              capabilities=lambda: {"context": 262144, "max_output_tokens": 8192,
-                                                    "tools": True, "lessons": []},
+                              binding="d" * 64,
+                              capabilities=lambda: {"context": 262144, "max_output_tokens": 8192, "approved": 0,
+                                                    "automatic_verification": True, "tools": True, "lessons": []},
                               observe=observe)
     monkeypatch.setattr(api, "discover", lambda source, model: runtime if model == runtime.model else None)
     original = example.cfg
@@ -137,3 +138,6 @@ def test_standalone_engine_replays_offline_turn_and_serves_before_admission(tmp_
     assert (offline["first_request"], offline["last_request"], offline["outcome"]) == (9, 9, "error")
     assert completed["session"] == example.h.name
     assert (completed["first_request"], completed["last_request"], completed["outcome"]) == (10, 11, "done")
+    assert memory_transfer.engine_status(original) == {"state": "available", "model": "qwen",
+                                                        "binding": "d" * 64, "context": 262144, "approved": 0,
+                                                        "automatic_verification": True}

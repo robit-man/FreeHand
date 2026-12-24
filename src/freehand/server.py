@@ -964,7 +964,15 @@ class Handler(BaseHTTPRequestHandler):
             self.json(memory_benchmarks.catalog())
         elif parts == ["api", "memory", "transfer"]:
             from freehand import memory_transfer
-            self.json(memory_transfer.inspect(session_id=query.get("session") or None))
+            sid = query.get("session") or None
+            config = None
+            if sid:
+                controller = hub.controller(sid)
+                try:
+                    config = json.loads((controller.dir / "config.json").read_text(encoding="utf-8"))
+                except (ValueError, OSError):
+                    config = controller.agent.cfg
+            self.json(memory_transfer.inspect(session_id=sid, config=config))
         elif parts == ["api", "memory", "activity"]:
             from freehand import memory_activity
             self.json({"runs": memory_activity.recent()})

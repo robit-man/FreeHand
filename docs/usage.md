@@ -646,6 +646,7 @@ Freehand can record decision and outcome references for any provider when the
 transfer-capable bridge is installed. The conversation and tool results stay in
 Freehand's private session and trace directories. Run `freehand memory transfer`
 or open **Neural Commits** in the web interface to see this activity.
+`freehand memory status` includes a behavior-transfer status alongside the claim catalog.
 Set `FREEHAND_NEURAL_TRANSFER=off` to disable capture and native transfer.
 
 Freehand discovers a compatible [standalone Neural Commits engine](https://github.com/robit-man/neural-commits)

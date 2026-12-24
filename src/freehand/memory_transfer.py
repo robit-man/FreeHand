@@ -283,7 +283,30 @@ def turn(agent):
             setattr(agent, key, value)
 
 
-def inspect(*, session_id=None):
+def engine_status(config=None):
+    if os.environ.get("FREEHAND_NEURAL_TRANSFER") == "off":
+        return {"state": "disabled"}
+    try:
+        from neural_commits_bridge.engine import discover
+        from neural_commits_bridge.protocol import BridgeError
+    except ImportError:
+        return {"state": "bridge_unavailable"}
+    if config is None:
+        from freehand.session import new_config
+        config = new_config(Path.cwd(), interactive=True)
+    try:
+        engine = discover(config.get("api_base"), config.get("model"))
+        if engine is not None:
+            info = engine.capabilities()
+            return {"state": "available", "model": engine.model, "binding": engine.binding,
+                    "context": info["context"], "approved": info["approved"],
+                    "automatic_verification": info.get("automatic_verification") is True}
+    except (*MISSING, BridgeError):
+        pass
+    return {"state": "observing"}
+
+
+def inspect(*, session_id=None, config=None):
     try:
         from neural_commits_bridge import transfer
         from neural_commits_bridge.protocol import BridgeError
@@ -294,7 +317,7 @@ def inspect(*, session_id=None):
         rows = observations.recent(session=session_id, limit=20)
     except (*MISSING, BridgeError):
         rows = []
-    return {"protocol": transfer.PROTOCOL, "scope": scope(),
+    return {"protocol": transfer.PROTOCOL, "scope": scope(), "engine": engine_status(config),
             "runs": [{key: value for key, value in row.items() if key != "features"} for row in rows]}
 
 

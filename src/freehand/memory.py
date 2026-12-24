@@ -135,6 +135,9 @@ def run(args: argparse.Namespace) -> int:
             result = access("/health")
             if result.get("protocol") != PROTOCOL:
                 raise MemoryError("The local service returned a different protocol.")
+            if args.connection is None:
+                from freehand.memory_transfer import engine_status
+                result = {**result, "behavior_transfer": engine_status()}
         elif args.command == "init":
             if args.connection is not None:
                 raise MemoryError("Use the companion's init command with a separate connection.")
@@ -160,9 +163,12 @@ def terminal(command, config):
         action, *parts = shlex.split(command) or ["status"]
         if action == "transfer" and not parts:
             from freehand.memory_transfer import inspect
-            return inspect()
-        if action in ("init", "status") and not parts:
-            return access("/init" if action == "init" else "/health", config=config)
+            return inspect(config=config)
+        if action == "status" and not parts:
+            from freehand.memory_transfer import engine_status
+            return {**access("/health", config=config), "behavior_transfer": engine_status(config)}
+        if action == "init" and not parts:
+            return access("/init", config=config)
         if action == "read" and parts:
             scope, *fields = parts
             fields = fields or list(FIELDS)
