@@ -632,7 +632,10 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
                     else:
                         result = json.loads(resp.read().decode("utf-8"))
                     if "X-Neural-Transfer-Context" in headers and getattr(agent, "transfer_received", None):
-                        if revision := resp.headers.get("X-Neural-Transfer-Applied"):
+                        revision = resp.headers.get("X-Neural-Transfer-Applied")
+                        if revision is None and isinstance(result, dict):
+                            revision = result.get("_neural_revision")
+                        if revision:
                             agent.transfer_received(revision)
                     return result
                 finally:
@@ -1088,6 +1091,7 @@ class Chat:
         usage: dict[str, Any] = {}
         timings: dict[str, Any] = {}
         done = False
+        revision = None
         started_reasoning = False
         refused = False
         prefill = getattr(agent, "prefill_listener", None)
@@ -1103,6 +1107,8 @@ class Chat:
             if chunk.get("error"):
                 err = chunk["error"] if isinstance(chunk["error"], dict) else {"message": str(chunk["error"])}
                 raise StreamFailure(err.get("code") or err.get("type"), json.dumps({"error": err}))
+            if isinstance(transfer := chunk.get("neural_commits"), dict) and isinstance(transfer.get("applied"), str):
+                revision = transfer["applied"]
             model = chunk.get("model") or model
             if chunk.get("usage"):
                 usage = chunk["usage"]
@@ -1166,6 +1172,7 @@ class Chat:
             msg["reasoning_details"] = reasoning_details
         return {"output": msg, "usage": self.usage(usage), "model": model,
                 **({"_timings": timings} if timings else {}),
+                **({"_neural_revision": revision} if revision else {}),
                 "status": "incomplete" if finish == "length" else "completed",
                 "refusal": {"type": "refusal"} if refused or finish == "content_filter" else None,
                 "incomplete_details": {"reason": "length"} if finish == "length" else None}

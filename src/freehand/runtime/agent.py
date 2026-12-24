@@ -1923,25 +1923,23 @@ class Agent:
             context = turn(self)
         else:
             context = contextlib.nullcontext()
-        try:
-            with context:
-                try:
-                    status, summary = self.run_turn(interactive, checkpoint=checkpoint)
-                    return status, summary
-                except (Cancelled, KeyboardInterrupt):
-                    status = "interrupted"
-                    raise
-                finally:
-                    if getattr(self, "transfer_record", None) is not None:
-                        self.transfer_record("outcome", status)
-        finally:
-            # Record the outcome observed by the harness. Independent verification can cite the original journal.
+        with context:
             try:
-                self.journal("run_outcome", status=status, start_turn=start_turn,
-                             elapsed_s=round(time.monotonic() - started, 3),
-                             provider=self.provider.name, model=str(self.cfg.get("model") or ""))
-            except OSError:
-                self.observe("log", message="Could not save the run outcome to the session journal.")
+                status, summary = self.run_turn(interactive, checkpoint=checkpoint)
+                return status, summary
+            except (Cancelled, KeyboardInterrupt):
+                status = "interrupted"
+                raise
+            finally:
+                # Independent assessors need the durable outcome before the completion notification.
+                try:
+                    self.journal("run_outcome", status=status, start_turn=start_turn,
+                                 elapsed_s=round(time.monotonic() - started, 3),
+                                 provider=self.provider.name, model=str(self.cfg.get("model") or ""))
+                except OSError:
+                    self.observe("log", message="Could not save the run outcome to the session journal.")
+                if getattr(self, "transfer_record", None) is not None:
+                    self.transfer_record("outcome", status)
 
     def run_turn(self, interactive: bool = False, *, checkpoint: dict[str, int] | None = None) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model

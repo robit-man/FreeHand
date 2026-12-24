@@ -387,6 +387,47 @@ def test_chat_service_that_ignores_stream_still_works(tmp_path):
     assert meta(h)["finish_summary"] == "json ok" and srv.requests[0]["reasoning"] == {"effort": "low"}
 
 
+def test_neural_engine_stream_keeps_tool_calls_and_records_its_final_receipt(tmp_path):
+    from fake_providers import _Server
+
+    revision = "a" * 64
+
+    def respond(handler, number, body):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.end_headers()
+        if number == 0:
+            delta = {"tool_calls": [{"index": 0, "id": "test-call", "type": "function", "function": {
+                "name": "bash", "arguments": json.dumps({"command": "printf done > proof.txt"})
+            }}]}
+        else:
+            delta = {"content": "Verified."}
+        chunk = {"choices": [{"index": 0, "delta": delta,
+                              "finish_reason": "tool_calls" if number == 0 else "stop"}],
+                 "neural_commits": {"applied": revision}}
+        handler.wfile.write(b": working\n\ndata: " + json.dumps(chunk).encode() + b"\n\ndata: [DONE]\n\n")
+
+    srv = _Server(respond)
+    try:
+        h = chat_session(tmp_path, srv.url)
+        agent = load_runtime(h).Agent(h)
+        received = []
+        agent.transfer_origin = srv.url + "/v1"
+        agent.transfer_context = lambda: "b" * 64
+        agent.transfer_received = received.append
+        assert agent.run() == 0
+        assert received == [revision, revision]
+        assert (tmp_path / "work" / "proof.txt").read_text() == "done"
+
+        another = chat_session(tmp_path / "ordinary", srv.url)
+        ordinary = load_runtime(another).Agent(another)
+        ordinary.transfer_received = received.append
+        assert ordinary.run() == 0
+        assert received == [revision, revision]
+    finally:
+        srv.close()
+
+
 def test_chat_transcript_helpers():
     p = providers.Chat()
     assert p.user([{"type": "input_text", "text": "hi"}]) == {"role": "user", "content": "hi"}

@@ -92,7 +92,7 @@ exit 0
     return tuple(name for name in requested if name in available)
 
 
-def _profile(agent, transfer, task, facts, realm):
+def _pinned_runtime(transfer):
     file = home() / PROFILE_NAME
     if file.is_symlink() or not hasattr(os, "getuid"):
         return None
@@ -105,42 +105,62 @@ def _profile(agent, transfer, task, facts, realm):
     if len(raw) > 16384:
         return None
     config = json.loads(raw)
+    return config, transfer.RuntimeClient(config["origin"], config["model"], config["binding"])
+
+
+def _profile(agent, transfer, task, facts, realm, engine=None):
+    path = home() / PROFILE_NAME
+    configured = path.exists() or path.is_symlink()
+    try:
+        pinned = _pinned_runtime(transfer) if configured else None
+    except MISSING:
+        return None
+    if configured and pinned is None:
+        return None
+    if pinned is not None:
+        config, client = pinned
+    elif engine is not None:
+        config, client = {"source": engine.source, "model": engine.model}, engine
+    else:
+        return None
     cfg = agent.cfg
     selected = cfg.get("api_base")
     source = urlsplit(selected or "")
     overrides = cfg.get("request_extra") or {}
-    if (selected != config.get("source") or cfg.get("model") != config.get("model")
+    if (str(selected or "").rstrip("/") != config.get("source") or cfg.get("model") != config.get("model")
             or agent.provider.name != "openai-chat" or cfg.get("auth") != "none"
             or source.scheme != "http" or not source.port or source.hostname not in ("127.0.0.1", "localhost", "::1")
             or source.username is not None or source.password is not None or source.query or source.fragment
-            or set(overrides) - {"temperature", "max_tokens", "max_completion_tokens", "stop", "stream"}
             or any(part.get("type") in ("image_url", "input_image", "image")
                    for item in agent.items if isinstance(item.get("content"), list)
                    for part in item["content"] if isinstance(part, dict))):
         return None
-    client = transfer.RuntimeClient(config["origin"], config["model"], config["binding"])
     info = client.capabilities()
+    supported = info.get("request_options", ("temperature", "max_tokens", "max_completion_tokens", "stop", "stream"))
+    if set(overrides) - set(supported):
+        return None
     prerequisites = tuple(sorted({name for row in info["lessons"] if row["scope"] == realm
                                   for group in transfer.executable_groups(row) for name in group}))
     prerequisites = prerequisites[:transfer.MAX_EXECUTABLES]
     available = _available_executables(cfg, prerequisites)
     keys = transfer.features(task, facts=facts, available=available)
-    eligible = [row for row in info["lessons"] if transfer.matches(row, realm, set(keys))]
-    if not eligible:
-        return None
-    best = max(map(transfer.specificity, eligible))
-    if sum(transfer.specificity(row) == best for row in eligible) != 1:
-        return None
+    if pinned is not None:
+        eligible = [row for row in info["lessons"] if transfer.matches(row, realm, set(keys))]
+        if not eligible:
+            return None
+        best = max(map(transfer.specificity, eligible))
+        if sum(transfer.specificity(row) == best for row in eligible) != 1:
+            return None
     if (getattr(agent, "tools", ()) and not info["tools"]
             or (cfg.get("context_window") or 0) > info["context"]
-            or (cfg.get("max_output_tokens") or 0) > 8192):
+            or (cfg.get("max_output_tokens") or 0) > info.get("max_output_tokens", 8192)):
         return None
     return client, info, prerequisites, keys
 
 
 @contextmanager
 def turn(agent):
-    """Use local passive capture, with inference attachment limited to a pinned compatible runtime."""
+    """Observe each turn and connect to a compatible standalone engine when available."""
     if os.environ.get("FREEHAND_NEURAL_TRANSFER") == "off":
         yield
         return
@@ -154,6 +174,12 @@ def turn(agent):
     cfg = agent.cfg
     model = str(cfg.get("model") or "unknown")
     provider = agent.provider.name
+    try:
+        from neural_commits_bridge import engine as engine_api
+    except ImportError:
+        engine_api = None
+    engine = engine_api.discover(cfg.get("api_base"), model) if engine_api else None
+    first_request = (getattr(agent, "_req", None) or 0) + 1
     realm = scope()
     task = _task(agent.items)
     facts = _facts(cfg, task)
@@ -162,6 +188,15 @@ def turn(agent):
         store = transfer.Observations(_observation_root())
     except (*MISSING, BridgeError):
         store = None
+
+    outbox = None
+    if engine_api is not None and store is not None:
+        try:
+            outbox = engine_api.RunOutbox(store)
+            if engine is not None:
+                outbox.flush(engine)
+        except (*MISSING, BridgeError):
+            pass
 
     def record(kind, status, revision=None, activation=None):
         request = getattr(agent, "_req", None)
@@ -180,10 +215,24 @@ def turn(agent):
             except (*MISSING, BridgeError):
                 # The host journal is also durable when a concurrent index write is unavailable.
                 pass
+        if kind == "outcome":
+            last = request or 0
+            envelope = dict(harness="freehand", scope=realm, session=agent.h.name, provider=provider,
+                            model=model, turn=agent.meta["turn"], first_request=first_request if last >= first_request
+                            else 0, last_request=last, outcome=status)
+            try:
+                if outbox is not None:
+                    outbox.queue(cfg.get("api_base"), **envelope)
+                    if engine is not None:
+                        outbox.flush(engine)
+                elif engine is not None:
+                    engine.observe(**envelope)
+            except (*MISSING, BridgeError):
+                pass
 
     wired = {}
     try:
-        selected = _profile(agent, transfer, task, facts, realm)
+        selected = _profile(agent, transfer, task, facts, realm, engine)
     except (*MISSING, BridgeError):
         selected = None
     if selected is not None:
@@ -217,8 +266,10 @@ def turn(agent):
 
         wired = {"transfer_origin": endpoint, "transfer_context": applicability,
                  "transfer_received": received, "transfer_fallback": fallback}
-        agent.cfg = {**cfg, "api_base": endpoint, "context_window": cfg.get("context_window") or info["context"],
-                     "max_output_tokens": cfg.get("max_output_tokens") or 512}
+        size = cfg.get("context_window") or info["context"]
+        limit = min(info.get("max_output_tokens", 512), max(1, size // 4))
+        agent.cfg = {**cfg, "api_base": endpoint, "context_window": size,
+                     "max_output_tokens": cfg.get("max_output_tokens") or limit}
     wired["transfer_record"] = record
     before = {key: getattr(agent, key, None) for key in wired}
     for key, value in wired.items():

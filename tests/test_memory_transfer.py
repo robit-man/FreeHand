@@ -105,3 +105,35 @@ def test_executable_prerequisites_are_rechecked_at_request_time(tmp_path, monkey
         assert transfer.executable_feature("node") in example.transfer_context()
         installed.clear()
         assert transfer.executable_feature("node") not in example.transfer_context()
+
+
+def test_standalone_engine_replays_offline_turn_and_serves_before_admission(tmp_path, monkeypatch):
+    api = pytest.importorskip("neural_commits_bridge.engine")
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    example = agent(tmp_path)
+    outcomes = []
+    def observe(**event):
+        outcomes.append(event)
+        return {"id": "c" * 64}
+
+    monkeypatch.setattr(api, "discover", lambda source, model: None)
+    with memory_transfer.turn(example):
+        assert getattr(example, "transfer_origin", None) is None
+        example._req += 1
+        example.transfer_record("outcome", "error")
+    runtime = SimpleNamespace(source=example.cfg["api_base"], model="qwen", origin="http://127.0.0.1:58010",
+                              capabilities=lambda: {"context": 262144, "max_output_tokens": 8192,
+                                                    "tools": True, "lessons": []},
+                              observe=observe)
+    monkeypatch.setattr(api, "discover", lambda source, model: runtime if model == runtime.model else None)
+    original = example.cfg
+    with memory_transfer.turn(example):
+        assert example.transfer_origin == runtime.origin + "/v1"
+        assert example.cfg["context_window"] == 262144
+        example._req += 2
+        example.transfer_record("outcome", "done")
+    assert example.cfg is original
+    offline, completed = outcomes
+    assert (offline["first_request"], offline["last_request"], offline["outcome"]) == (9, 9, "error")
+    assert completed["session"] == example.h.name
+    assert (completed["first_request"], completed["last_request"], completed["outcome"]) == (10, 11, "done")

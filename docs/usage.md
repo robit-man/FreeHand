@@ -648,21 +648,17 @@ Freehand's private session and trace directories. Run `freehand memory transfer`
 or open **Neural Commits** in the web interface to see this activity.
 Set `FREEHAND_NEURAL_TRANSFER=off` to disable capture and native transfer.
 
-Native application requires a separately installed, compatible local
-[Neural Commits runtime](https://github.com/robit-man/neural-commits). The
-runtime uses an independently approved registry. Freehand checks the exact
-binding before sending a matching ordinary chat turn to it.
+Freehand discovers a compatible [standalone Neural Commits engine](https://github.com/robit-man/neural-commits)
+for the selected local chat URL and model. The engine checks the exact model binding, records completed runs,
+qualifies new revisions with its configured independent verifier, and applies approved revisions automatically
+when they match. Eligible requests keep the selected model and standard tools. Freehand records runtime-confirmed
+revision IDs and activation coordinates outside the conversation. The bridge saves run references for retry when
+a matching engine is temporarily unavailable.
 
-In the Freehand home, keep `neural-transfer.json` owner-readable only. Set
-`source` to the selected local chat API base, `origin` to the native runtime's
-loopback origin, `model` to the matching chat model alias, and `binding` to
-the fingerprint reported by `/v1/neural-commits/capabilities`. Inspect
-`freehand memory transfer` for the local applicability scope. Eligible native
-turns retain the selected model and standard tools, with runtime-confirmed
-revision IDs recorded outside the conversation. When a revision requires
-an executable, Freehand checks availability in its configured tool environment.
-Providers without a native runtime continue to supply observations through
-ordinary Freehand usage.
+The engine owner installs and configures the native runtime and verifier once. Freehand continues to capture
+observations for providers with no compatible native runtime. Existing owner-only `neural-transfer.json` profiles
+can still pin an origin, binding and model explicitly.
+[Standalone engine setup](https://github.com/robit-man/neural-commits/blob/main/docs/STANDALONE-ENGINE.md)
 
 To build a development tarball with a local bridge commit, pass
 `--bridge-source /path/to/neural-commits-bridge --bridge-commit FULL_SHA` to
