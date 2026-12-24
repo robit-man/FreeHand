@@ -437,6 +437,34 @@ def test_fallback_needs_a_known_window_before_the_overflow(tmp_path):
     assert not a.compact_context() and seen == []
 
 
+def test_fallback_bounds_default_retention_for_small_unmeasured_windows(tmp_path):
+    a, _ = agent(tmp_path, context_window=8192, max_output_tokens=2048)
+    a.cfg["compaction"] = {"enabled": False}
+    original = copy.deepcopy(a.items)
+    seen = summarizing(a)
+    assert a.measure_context is None and c.prepare(a.items, c.DEFAULTS["keep_recent_tokens"]) is None
+    assert not a.compact_context(before=4096)
+    assert seen == []
+
+    assert a.run_turn(interactive=True) == ("replied", "finished")
+    assert seen == [True, False]
+    archive, = a.out_dir.glob("compaction-*.json")
+    assert json.loads(archive.read_text())["items"] == original
+    assert original[-1] in a.items
+
+
+def test_summary_keeps_tool_call_edges_without_copying_bulk_arguments():
+    item = {
+        "type": "function_call", "name": "bash",
+        "arguments": '{"command":"cat > app/page.tsx ' + "x" * 6000 + ' && npm run build"}',
+    }
+    original = copy.deepcopy(item)
+    summary = c.serialize([item], providers.get(providers.RESPONSES))
+    assert "app/page.tsx" in summary and "npm run build" in summary
+    assert "argument characters omitted" in summary and "x" * 2000 not in summary
+    assert item == original
+
+
 def test_fallback_summarizes_once_on_overflow_then_retries(tmp_path):
     a, mod = agent(tmp_path, compaction={"enabled": False})
     seen = []

@@ -1587,13 +1587,19 @@ class Agent:
             before = _compaction.context_tokens(self)
         # Off, compaction is still a last resort at the window's edge: a turn that overflows is lost anyway, and a
         # model that keeps its own context short never gets there. The person's start point is for opting in.
-        limit = _compaction.threshold(self.cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
-        budget = _compaction.local_input_budget(self.cfg) if self.measure_context else None
-        if budget is not None:
-            if not opts["enabled"]:
-                reserve = min(opts["reserve_tokens"], int(self.cfg["context_window"]) // 2)
-                limit = int(self.cfg["context_window"]) - reserve
-            limit = min(budget, limit if limit is not None else budget)
+        window = _compaction.window(self.cfg)
+        limit = opts["threshold_tokens"] if opts["enabled"] else None
+        budget = None
+        if window:
+            configured = {**self.cfg, "context_window": window}
+            budget = _compaction.local_input_budget(configured)
+            if opts["enabled"]:
+                limit = _compaction.threshold(configured, opts)
+            else:
+                reserve = min(opts["reserve_tokens"], window // 2)
+                limit = window - reserve
+            if self.measure_context is not None:
+                limit = min(budget, limit if limit is not None else budget)
         if not force and (limit is None or before <= limit):
             return False
         keep = opts["keep_recent_tokens"]
@@ -1636,9 +1642,8 @@ class Agent:
                     extra.pop(key, None)
                 request.cfg["request_extra"] = extra
                 cap = int(original_cfg.get("max_output_tokens") or 16384)
-                window = _compaction.window(original_cfg)
                 if window:
-                    cap = min(cap, int(window) - _compaction.context_tokens(request) - 1024)
+                    cap = min(cap, window - _compaction.context_tokens(request) - 1024)
                 if budget is not None:
                     cap = min(cap, max(256, budget // 8))
                 if cap < 256:

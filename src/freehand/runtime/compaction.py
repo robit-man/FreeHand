@@ -254,7 +254,11 @@ def serialize(items: list[dict[str, Any]], provider: Any) -> str:
         if kind == "reasoning":
             continue
         if kind == "function_call":
-            lines.append(f"[Assistant tool call]: {item.get('name')}({item.get('arguments') or '{}'})")
+            arguments = str(item.get("arguments") or "{}")
+            if len(arguments) > 2000:
+                skipped = len(arguments) - 2000
+                arguments = arguments[:1500] + f"\n[... {skipped} argument characters omitted]\n" + arguments[-500:]
+            lines.append(f"[Assistant tool call]: {item.get('name')}({arguments})")
         elif kind == "function_call_output":
             output = item.get("output")
             output = output if isinstance(output, str) else text(output)
