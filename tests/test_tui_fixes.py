@@ -1053,3 +1053,12 @@ def test_prefill_progress_survives_a_prompt_loop_closing():
     assert "50% of 1,000 tokens" in plain(area._footer())
     area.set_prefill_progress(None)
     assert "context" in plain(area._footer())
+
+
+
+def test_terminal_wrap_keeps_contractions_together():
+    console = Console(width=10)
+    for apostrophe in ("'", "’"):
+        reply = Text(f"before I{apostrophe}ll reply")
+        assert [line.plain for line in reply.wrap(console, 10)] == ["before ", f"I{apostrophe}ll reply"]
+    assert [word.strip() for _, _, word in style._words("（中文），I’ll answer")] == ["（中", "文），", "I’ll", "answer"]

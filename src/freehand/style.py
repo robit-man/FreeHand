@@ -23,8 +23,10 @@ from rich.theme import Theme
 _CJK = "\u2e80-\u2fff\u3040-\u30ff\u3100-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff"
 _OPEN = "（「『【《〈〔［｛“‘"
 _CLOSE = "，。、；：！？）」』】》〉〕］｝”’…—·％"
-_WORD = re.compile(f"\\s*(?:[{_OPEN}]*[{_CJK}][{_CLOSE}]*|[{_OPEN}{_CLOSE}]+"
-                   f"|[^\\s{_CJK}{_OPEN}{_CLOSE}]+[{_CLOSE}]*)\\s*")
+_RUN = rf"[^\s{_CJK}{_OPEN}{_CLOSE}]+"
+# A right curly quote between letters is often an apostrophe inside a word.
+_WORD = re.compile(rf"\s*(?:[{_OPEN}]*[{_CJK}][{_CLOSE}]*|[{_OPEN}{_CLOSE}]+"
+                   rf"|{_RUN}(?:’{_RUN})*[{_CLOSE}]*)\s*")
 
 
 def _words(text: str):
