@@ -19,7 +19,7 @@ GPU_C = "GPU-c"
 
 def inventory():
     return {"available": True, "selected_gpu_ids": [GPU_A, GPU_B, GPU_C],
-            "gpus": [{"uuid": name, "total_mib": 81920, "free_mib": 1} for name in (GPU_A, GPU_B, GPU_C)],
+            "gpus": [{"uuid": name, "total_mib": 81920, "free_mib": 81920} for name in (GPU_A, GPU_B, GPU_C)],
             "active_leases": [{"gpu_uuids": [GPU_C]}], "unregistered_gpu_quarantine": []}
 
 
@@ -515,6 +515,46 @@ def test_shared_plan_uses_active_promises_and_exact_single_gpu(tmp_path, monkeyp
     assert fast.shared_plan(discovered, {}, "model", weights, info, 1048576) == ([GPU_B], 51228)
 
 
+def test_acceleration_does_not_request_a_lease_that_cannot_fit(launch, monkeypatch):
+    agent, original, commands, _, _ = launch
+    weights = agent.log_dir / "weights"
+    with weights.open("r+b") as f:
+        f.truncate(20000 * 1048576)
+    data = inventory()
+    data["lease_policy"] = {"sharing": {"single_gpu": True}}
+    data["unregistered_gpu_quarantine"] = [GPU_C]
+    for gpu in data["gpus"][:2]:
+        gpu["free_mib"] = 22000
+    lane = {"model": "evaluation", "gpu_uuids": [GPU_A], "in_flight": 3,
+            "reserved_mib_by_gpu": {GPU_A: 60000}, "observed_vram_mib_by_gpu": {GPU_A: 58000}}
+    monkeypatch.setattr(fast, "discovery", lambda: data)
+    monkeypatch.setattr(fast, "broker_status", lambda: {"parallel_pool": {"lanes": [
+        lane, {**lane, "gpu_uuids": [GPU_B], "reserved_mib_by_gpu": {GPU_B: 60000},
+               "observed_vram_mib_by_gpu": {GPU_B: 58000}},
+    ]}})
+    monkeypatch.setattr(fast, "fit_binary", lambda binary: "/test/fit")
+    with fast.accelerated(agent):
+        assert agent.cfg is original
+    assert not commands
+
+
+def test_shared_room_counts_resident_memory_once_and_deducts_unrealized_promises(tmp_path, monkeypatch):
+    weights = tmp_path / "weights"
+    with weights.open("wb") as f:
+        f.truncate(14000 * fast.MIB)
+    data = {"selected_gpu_ids": [GPU_A], "gpus": [{"uuid": GPU_A, "total_mib": 48000, "free_mib": 32000}],
+            "lease_policy": {"sharing": {"single_gpu": True}}}
+    lease = {"state": "active", "gpu_uuids": [GPU_A], "requested_mib": 6000, "cuda_processes": ["123@GPU-a"]}
+    lane = {"gpu_uuids": [GPU_A], "reserved_mib_by_gpu": {GPU_A: 12000},
+            "observed_vram_mib_by_gpu": {GPU_A: 10000}}
+    status = {"leases": [lease], "foreign_gpu_processes": {"123@GPU-a": 4000},
+              "parallel_pool": {"lanes": [lane]}}
+    monkeypatch.setenv("FREEHAND_LLAMA_GPU_UUIDS", GPU_A)
+    assert fast.shared_plan(data, status, "model", weights, {}, 16384) == ([GPU_A], 19808)
+    lease["requested_mib"] = 10000
+    assert fast.shared_plan(data, status, "model", weights, {}, 16384) is None
+
+
 def test_shared_worker_pins_fitted_context_and_disables_unbounded_fit(monkeypatch):
     contexts, executed = [], []
     def fit_memory(binary, args, context):
@@ -610,7 +650,7 @@ def test_server_binary_honors_the_explicit_override_for_any_arch(tmp_path, monke
 
 
 def test_model_lock_gives_up_after_the_wait_budget(monkeypatch):
-    """A contended model lock must degrade gracefully, not hang the session forever."""
+    """Stop waiting without starting a second backend for the same weights."""
     import fcntl
     import hashlib
     import os
@@ -622,7 +662,7 @@ def test_model_lock_gives_up_after_the_wait_budget(monkeypatch):
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a") as holder:
         fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with pytest.raises(fast.Unavailable, match="lock"):
+        with pytest.raises(fast.AccelerationConflict, match="lock"):
             with fast.model_lock(agent, fast.Path(weights)):
                 pass
 

@@ -335,7 +335,8 @@ def model_lock(agent: Any, weights: Path | None = None) -> Iterator[None]:
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise Unavailable(f"another Freehand turn still holds the lock for {target} after {seconds:g}s")
+                    raise AccelerationConflict(f"Another Freehand turn still holds the lock for {target} "
+                                               f"after {seconds:g}s. Retry after that turn releases the backend.")
                 if not waiting:
                     report(agent, f"Waiting for another Freehand turn using {target}.")
                     waiting = True
@@ -346,40 +347,47 @@ def model_lock(agent: Any, weights: Path | None = None) -> Iterator[None]:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def gpu_scope(data: dict, files: list[Path], info: dict, context: int) -> list[str]:
+def broker_lanes(status: dict) -> list[dict]:
+    return [lane for lane in (status.get("parallel_pool") or {}).get("lanes", [])
+            if lane.get("state") != "stopped" and lane.get("gpu_uuids")]
+
+
+def gpu_scope(data: dict, files: list[Path], info: dict, context: int, *, status: dict | None = None) -> list[str]:
     if (data.get("inference_hold") or {}).get("active") or (data.get("gpu_health") or {}).get("admission_blocked"):
         raise Unavailable("the GPU broker is withholding CUDA admission")
+    status = status or {}
     busy = set(data.get("unregistered_gpu_quarantine") or [])
-    for lease in data.get("active_leases") or []:
-        busy.update(lease.get("gpu_uuids") or [])
-    capacities = {gpu["uuid"]: gpu["total_mib"] for gpu in data.get("gpus") or []
-                  if gpu.get("uuid") in (data.get("selected_gpu_ids") or []) and gpu["uuid"] not in busy}
+    busy.update(status.get("unregistered_gpu_quarantine") or [])
+    selected_devices = data.get("selected_gpu_ids") or []
+    for lease in status.get("leases", data.get("active_leases")) or []:
+        busy.update(lease.get("gpu_uuids") or selected_devices)
+    for lane in broker_lanes(status):
+        busy.update(lane["gpu_uuids"])
+        busy.update(lane.get("observed_vram_mib_by_gpu") or {})
+    capacities = {gpu["uuid"]: min(gpu["total_mib"], gpu.get("free_mib", gpu["total_mib"]))
+                  for gpu in data.get("gpus") or []
+                  if gpu.get("uuid") in selected_devices and gpu["uuid"] not in busy}
     requested = os.environ.get("FREEHAND_LLAMA_GPU_UUIDS")
+    ordered = sorted(capacities, key=capacities.get, reverse=True)
     if requested:
-        scope = list(dict.fromkeys(value.strip() for value in requested.split(",") if value.strip()))
-        if not scope or any(gpu not in capacities for gpu in scope):
+        ordered = list(dict.fromkeys(value.strip() for value in requested.split(",") if value.strip()))
+        if not ordered or any(gpu not in capacities for gpu in ordered):
             raise Unavailable("the requested GPU scope is unavailable for an exclusive lease")
-        return scope
     # Pick the smallest available scope likely to fit weights and the desired context. The actual memory fit
     # runs inside the exclusive reservation; no decision uses instantaneous free VRAM as a lease.
-    weights = sum(path.stat().st_size for path in files) / 1048576
-    arch = info.get("general.architecture", "")
-    layers = info.get(f"{arch}.block_count", 0)
-    heads = info.get(f"{arch}.attention.head_count_kv", 0)
-    dim_k = info.get(f"{arch}.attention.key_length", 0)
-    dim_v = info.get(f"{arch}.attention.value_length", 0)
-    dimensions = (layers, heads, dim_k, dim_v)
-    kv = (layers * heads * (dim_k + dim_v) * context * num_parallel_slots() * 1.0625 / 1048576
-          if all(type(value) is int and value > 0 for value in dimensions) else 0)
-    scope, capacity = [], 0
-    for gpu in sorted(capacities, key=capacities.get, reverse=True):
-        scope.append(gpu)
+    weights = sum(path.stat().st_size for path in files) / MIB
+    kv = kv_bytes_per_token(info, "q8_0") * context * num_parallel_slots() / MIB
+    selected, capacity = [], 0
+    for gpu in ordered:
+        if capacities[gpu] <= 4096 and not requested:
+            continue
+        selected.append(gpu)
         capacity += max(0, capacities[gpu] - 4096)
-        if capacity >= weights + kv:
+        if capacity >= weights + kv and not requested:
             break
-    if not scope or capacity < weights:
-        raise Unavailable("there is no available GPU scope for the model weights")
-    return scope
+    if not selected or capacity < weights:
+        raise Unavailable("there is no idle GPU scope with enough free memory for the model weights")
+    return selected
 
 
 def fit_binary(binary: str) -> str | None:
@@ -406,16 +414,13 @@ def shared_plan(discovered: dict, status: dict, model: str, weights: Path,
         return None
     reserve = int((discovered.get("parallel_pool") or {}).get("vram_reserve_mib") or 8192)
     quarantine = set(discovered.get("unregistered_gpu_quarantine") or [])
-    leases = discovered.get("active_leases") or []
+    quarantine.update(status.get("unregistered_gpu_quarantine") or [])
+    leases = status.get("leases", discovered.get("active_leases")) or []
     model_mib = math.ceil(weights.stat().st_size / 1048576)
-    arch = info.get("general.architecture", "")
-    dimensions = [info.get(f"{arch}.{key}") for key in ("block_count", "attention.head_count_kv",
-                                                        "attention.key_length", "attention.value_length")]
-    # The metadata gives an upper estimate for hybrid attention models. An actual fit probe inside a lease
-    # decides how much context fits; the budget may be larger than the observed allocation.
-    layers, heads, dim_k, dim_v = dimensions
-    kv = (math.ceil(layers * heads * (dim_k + dim_v) * context * num_parallel_slots() * 1.0625 / 1048576)
-          if all(type(value) is int and value > 0 for value in dimensions) else 0)
+    lanes = broker_lanes(status)
+    foreign = status.get("foreign_gpu_processes") or {}
+    # The fit probe inside the lease measures the final weight, cache and graph allocation.
+    kv = math.ceil(kv_bytes_per_token(info, "q8_0") * context * num_parallel_slots() / MIB)
     estimate = model_mib + kv + 8192
     candidates = []
     for gpu in discovered.get("gpus") or []:
@@ -424,18 +429,40 @@ def shared_plan(discovered: dict, status: dict, model: str, weights: Path,
                 or requested and uuid not in requested):
             continue
         peers = [lease for lease in leases if not lease.get("gpu_uuids") or uuid in lease["gpu_uuids"]]
-        if not peers or any(len(lease.get("gpu_uuids") or []) != 1 or lease.get("exclusive")
-                            or lease.get("state") == "revoking" or not lease.get("requested_mib") for lease in peers):
+        if any(len(lease.get("gpu_uuids") or []) != 1 or lease.get("exclusive")
+               or lease.get("state") == "revoking" or not lease.get("requested_mib") for lease in peers):
             continue
-        promised = sum(max(int(lease.get("committed_mib") or 0), int(lease.get("requested_mib") or 0))
-                       for lease in peers)
-        budget = min(int(gpu["total_mib"]) - reserve - promised, estimate)
+        reservations = []
+        for lease in peers:
+            promised = max(int(lease.get("committed_mib") or 0), int(lease.get("requested_mib") or 0))
+            resident = sum(int(foreign.get(key) or 0) for key in lease.get("cuda_processes") or []
+                           if key.endswith(f"@{uuid}"))
+            reservations.append((promised, resident))
+        for lane in lanes:
+            resident = int((lane.get("observed_vram_mib_by_gpu") or {}).get(uuid) or 0)
+            if uuid in lane["gpu_uuids"] or resident:
+                promised = int((lane.get("reserved_mib_by_gpu") or {}).get(uuid, lane.get("reserved_mib") or 0))
+                reservations.append((promised, resident))
+        # Live free memory already excludes resident allocations. Count each outstanding promise once.
+        total_capacity = int(gpu["total_mib"]) - sum(max(promised, resident) for promised, resident in reservations)
+        live_capacity = int(gpu.get("free_mib", gpu["total_mib"])) - sum(
+            max(0, promised - resident) for promised, resident in reservations)
+        budget = min(min(total_capacity, live_capacity) - reserve, estimate)
         if budget >= model_mib + 4096:
             candidates.append((budget, uuid))
     if candidates:
         budget, uuid = max(candidates)
         return [uuid], budget
     return None
+
+
+def broker_plan(discovered: dict, status: dict, model: str, files: list[Path], info: dict,
+                context: int, fit: str | None) -> tuple[list[str], int]:
+    if fit:
+        plan = shared_plan(discovered, status, model, files[0], info, context)
+        if plan is not None:
+            return plan
+    return gpu_scope(discovered, files, info, context, status=status), 0
 
 
 def fit_memory(fit: str, args: list[str], context: int) -> tuple[int, int, int]:
@@ -967,17 +994,14 @@ def accelerated(agent: Any) -> Iterator[None]:
                 report(agent, f"Reusing broker-leased llama.cpp on port {port} for {model}.")
             if effective is None:
                 fit = fit_binary(binary)
-                plan = shared_plan(discovered, status, model, files[0], info,
-                                   requested or trained or 8192) if fit else None
-                if plan:
-                    scope, budget = plan
-                else:
-                    scope, budget = gpu_scope(discovered, files, info, requested or trained or 8192), 0
+                target = requested or trained or 8192
+                scope, budget = broker_plan(discovered, status, model, files, info, target, fit)
                 if managed_copies(status, model):
                     retire_idle_managed_copy(agent, status, model)
                     # Discovery is refreshed after the broker retires the selected model. Other lease holders
                     # may have changed while that transition was pending.
                     discovered, status = discovery(), broker_status()
+                    scope, budget = broker_plan(discovered, status, model, files, info, target, fit)
                     plan = shared_plan(discovered, status, model, files[0], info,
                                        requested or trained or 8192) if fit else None
                     if plan:
