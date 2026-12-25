@@ -211,6 +211,7 @@ def turn(agent):
     absent = _missing_references(root, paths)
     pending_turn = None
     creation_turn = None
+    failed_at = None
     facts = (*_facts(cfg, task), "turn-entry")
     keys = transfer.features(task, facts=facts)
 
@@ -219,6 +220,8 @@ def turn(agent):
         turn = agent.meta["turn"] - start_turn
         bash_calls = agent.meta.get("bash_calls", 0) - start_bash
         phase = ("turn-entry",) if turn <= 1 else ("later-decision",)
+        if failed_at == agent.meta["turn"] - 1:
+            phase += ("after-tool-failure",)
         if turn > 1 and bash_calls > 0:
             if turn == 2:
                 phase += ("after-first-tool-result",)
@@ -321,7 +324,16 @@ def turn(agent):
         limit = min(info.get("max_output_tokens", 512), max(1, size // 4))
         agent.cfg = {**cfg, "api_base": endpoint, "context_window": size,
                      "max_output_tokens": cfg.get("max_output_tokens") or limit}
-    wired["transfer_record"] = record
+    post_bash_hook = getattr(agent, "post_bash_hook", None)
+
+    def observe_bash(command, exit_code, duration):
+        nonlocal failed_at
+        if exit_code != 0:
+            failed_at = agent.meta["turn"]
+        if post_bash_hook is not None:
+            post_bash_hook(command, exit_code, duration)
+
+    wired.update(transfer_record=record, post_bash_hook=observe_bash)
     before = {key: getattr(agent, key, None) for key in wired}
     for key, value in wired.items():
         setattr(agent, key, value)

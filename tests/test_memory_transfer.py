@@ -202,6 +202,31 @@ def test_verified_decision_phase_changes_after_the_first_response(tmp_path, monk
         assert first_result not in set(example.transfer_context().split(",")[1:])
 
 
+def test_tool_failure_routes_only_the_following_decision_and_keeps_existing_hooks(tmp_path, monkeypatch):
+    api = pytest.importorskip("neural_commits_bridge.engine")
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    example = agent(tmp_path)
+    example.items = [{"role": "user", "content": "Check host:after-tool-failure."}]
+    client = SimpleNamespace(source=example.cfg["api_base"], model="qwen", origin="http://127.0.0.1:58010",
+                             capabilities=lambda: {"context": 8192, "tools": True, "lessons": []})
+    monkeypatch.setattr(api, "discover", lambda source, model: client)
+    captured = []
+    original = example.post_bash_hook = lambda *args: captured.append(args)
+    key, = transfer.features("", facts=("after-tool-failure",))
+    with memory_transfer.turn(example):
+        example.meta["turn"] += 1
+        assert key not in example.transfer_context().split(",")
+        example.post_bash_hook("exit 7", 7, 0.1)
+        example.post_bash_hook("true", 0, 0.2)
+        example.meta["turn"] += 1
+        assert key in example.transfer_context().split(",")
+        assert key in example.transfer_context().split(",")
+        example.meta["turn"] += 1
+        assert key not in example.transfer_context().split(",")
+    assert example.post_bash_hook is original
+    assert captured == [("exit 7", 7, 0.1), ("true", 0, 0.2)]
+
+
 def test_new_referenced_artifact_is_visible_to_routing_on_its_first_follow_up(tmp_path, monkeypatch):
     api = pytest.importorskip("neural_commits_bridge.engine")
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "state"))
