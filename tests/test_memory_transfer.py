@@ -179,6 +179,7 @@ def test_verified_decision_phase_changes_after_the_first_response(tmp_path, monk
     snapshot.chmod(0o600)
     entry = transfer.features("", facts=("turn-entry",))[0]
     later = transfer.features("", facts=("later-decision",))[0]
+    first_result = transfer.features("", facts=("after-first-tool-result",))[0]
     row = {"scope": memory_transfer.scope(), "requires": [[entry]], "excludes": [], "revision": "b" * 64}
     monkeypatch.setattr(transfer.RuntimeClient, "capabilities",
                         lambda client: {"context": 8192, "tools": True, "lessons": [row]})
@@ -191,3 +192,8 @@ def test_verified_decision_phase_changes_after_the_first_response(tmp_path, monk
         next_decision = set(example.transfer_context().split(",")[1:])
         assert later in next_decision and entry not in next_decision
         assert not transfer.matches(row, memory_transfer.scope(), next_decision)
+        assert first_result not in next_decision
+        example.meta["bash_calls"] = 1
+        assert first_result in set(example.transfer_context().split(",")[1:])
+        example.meta["turn"] += 1
+        assert first_result not in set(example.transfer_context().split(",")[1:])

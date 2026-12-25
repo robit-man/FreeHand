@@ -183,12 +183,16 @@ def turn(agent):
     realm = scope()
     task = _task(agent.items)
     start_turn = agent.meta["turn"]
+    start_bash = agent.meta.get("bash_calls", 0)
     facts = (*_facts(cfg, task), "turn-entry")
     keys = transfer.features(task, facts=facts)
 
     def decision_features(available=()):
-        phase = "turn-entry" if agent.meta["turn"] <= start_turn + 1 else "later-decision"
-        return transfer.features(task, facts=(*_facts(cfg, task), phase), available=available)
+        turn = agent.meta["turn"] - start_turn
+        phase = ("turn-entry",) if turn <= 1 else ("later-decision",)
+        if turn == 2 and agent.meta.get("bash_calls", 0) > start_bash:
+            phase += ("after-first-tool-result",)
+        return transfer.features(task, facts=(*_facts(cfg, task), *phase), available=available)
 
     try:
         store = transfer.Observations(_observation_root())
