@@ -148,6 +148,28 @@ def test_neural_commits_drawer_discovers_a_local_benchmark_and_shows_the_results
     assert not page.exceptions
 
 
+def test_neural_commits_drawer_shows_independent_transfer_results(page, monkeypatch):
+    from freehand import memory_transfer
+
+    receipt = {"reason": "decisive_regression", "scheduled": 5, "rows": [
+        {"frozen": {"correct": True, "tool_calls": 4}, "text": {"correct": True, "tool_calls": 3},
+         "native": {"correct": False, "tool_calls": 2}},
+    ]}
+    verification = [{"session": "reviewed-session", "status": "rejected", "revision": "a" * 64, "receipt": receipt}]
+    monkeypatch.setattr(memory_transfer, "inspect", lambda **kwargs: {
+        "runs": [], "engine": {"state": "available", "model": "Local model", "context": 262144, "approved": 0,
+                               "automatic_verification": True, "verification": verification},
+    })
+    page.eval("document.getElementById('memory-panel').click()")
+    page.wait_for("document.querySelector('.memory-run details summary')?.textContent === '1 of 5 cold cases evaluated'")
+    assert "Revision rejected" in page.eval("document.querySelector('.memory-run').textContent")
+    assert "Decisive regression" in page.eval("document.querySelector('.memory-run').textContent")
+    assert page.eval("[...document.querySelectorAll('.memory-run tbody tr')].map(row => row.textContent)") == [
+        "Frozen1/14", "Text1/13", "Native0/12",
+    ]
+    assert not page.exceptions
+
+
 def test_model_setup_offers_three_presets_and_a_picker_with_every_provider(page):
     page.set_viewport(1280, 900)
     page.eval("view.overview.ready = false; log.replaceChildren(welcome())")

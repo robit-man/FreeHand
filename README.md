@@ -51,8 +51,9 @@ Use `/update` or `freehand update` to install one immediately.
 To install from this checkout, run `uv tool install --reinstall .` in the repository root.
 
 Freehand includes the Neural Commits bridge. It records run references locally and discovers a separately
-configured native engine for compatible models. Open **Neural Commits** in the browser or use `/memory`
-to inspect the activity. [Neural Commits usage](docs/usage.md#local-neural-commits-memory)
+configured native engine for compatible models. Open **Neural Commits** in the browser or run
+`freehand memory transfer` to inspect observed runs, qualification results, and native applications.
+[Neural Commits usage](docs/usage.md#local-neural-commits-memory)
 
 ## Commands
 

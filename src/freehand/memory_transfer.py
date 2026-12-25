@@ -291,7 +291,7 @@ def turn(agent):
             setattr(agent, key, value)
 
 
-def engine_status(config=None):
+def engine_status(config=None, *, history=False):
     if os.environ.get("FREEHAND_NEURAL_TRANSFER") == "off":
         return {"state": "disabled"}
     try:
@@ -306,9 +306,15 @@ def engine_status(config=None):
         engine = discover(config.get("api_base"), config.get("model"))
         if engine is not None:
             info = engine.capabilities()
-            return {"state": "available", "model": engine.model, "binding": engine.binding,
-                    "context": info["context"], "approved": info["approved"],
-                    "automatic_verification": info.get("automatic_verification") is True}
+            result = {"state": "available", "model": engine.model, "binding": engine.binding,
+                      "context": info["context"], "approved": info["approved"],
+                      "automatic_verification": info.get("automatic_verification") is True}
+            if history:
+                try:
+                    result["verification"] = engine.history(scope())
+                except (*MISSING, BridgeError):
+                    pass
+            return result
     except (*MISSING, BridgeError):
         pass
     return {"state": "observing"}
@@ -325,7 +331,7 @@ def inspect(*, session_id=None, config=None):
         rows = observations.recent(session=session_id, limit=20)
     except (*MISSING, BridgeError):
         rows = []
-    return {"protocol": transfer.PROTOCOL, "scope": scope(), "engine": engine_status(config),
+    return {"protocol": transfer.PROTOCOL, "scope": scope(), "engine": engine_status(config, history=True),
             "runs": [{key: value for key, value in row.items() if key != "features"} for row in rows]}
 
 

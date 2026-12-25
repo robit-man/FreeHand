@@ -221,6 +221,39 @@
       el("p", "lede", "Recorded from session journals. Commit approval requires verified outcomes."), list);
   }
 
+  function verificationHistory(target, checks) {
+    if (!checks?.length) return;
+    const timeline = el("ol", "memory-timeline");
+    for (const check of checks) {
+      const card = el("li", "memory-run");
+      const header = el("header", "memory-row");
+      const open = el("button", "link", "Open session");
+      open.type = "button";
+      open.addEventListener("click", guard(() => openSession(check.session)));
+      const title = {
+        admitted: "Revision approved", rejected: "Revision rejected", failed: "Verification failed",
+        collecting_evidence: "Collecting independent evidence", queued: "Queued for verification",
+      }[check.status] || cap(check.status.replaceAll("_", " "));
+      header.append(el("strong", "", title), open);
+      card.append(header);
+      if (check.revision) card.append(el("code", "memory-details", check.revision));
+      const reason = check.receipt?.reason || check.code;
+      if (reason) card.append(el("p", "lede", cap(reason.toLowerCase().replaceAll("_", " "))));
+      const rows = check.receipt?.rows || [];
+      if (rows.length) {
+        const details = benchmarkTable(["Arm", "Correct", "Tool calls"],
+          [["Frozen", "frozen"], ["Text", "text"], ["Native", "native"]].map(([name, arm]) => [
+            name, el("td", "", `${rows.filter((row) => row[arm].correct).length}/${rows.length}`),
+            el("td", "", number(rows.reduce((total, row) => total + row[arm].tool_calls, 0))),
+          ]));
+        const scheduled = check.receipt.scheduled ?? rows.length;
+        card.append(benchmarkDetails(`${rows.length} of ${scheduled} cold cases evaluated`, details));
+      }
+      timeline.append(card);
+    }
+    target.append(el("h4", "", "Independent verification"), timeline);
+  }
+
   function transferHistory(target, { runs, engine }) {
     target.replaceChildren();
     if (!runs.length && !engine) return;
@@ -229,6 +262,7 @@
       const count = engine.approved === 1 ? "approved revision" : "approved revisions";
       target.append(el("p", "lede", `${engine.model} · ${number(engine.context)} context · ${engine.approved} ${count}`));
       if (!engine.automatic_verification) target.append(el("p", "lede", "Awaiting an independent verifier."));
+      verificationHistory(target, engine.verification);
     } else if (engine?.state === "observing") {
       target.append(el("p", "lede", "Recording activity. Start a compatible local engine to qualify and apply revisions."));
     } else if (engine?.state === "disabled") {

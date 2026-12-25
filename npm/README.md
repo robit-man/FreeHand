@@ -69,7 +69,7 @@ sessions emit the scope with their turn-completion hook so a workflow verifier c
 ## Neural Commits behavior transfer
 
 Use `freehand memory transfer` or the **Neural Commits** web drawer to
-inspect captured decisions, outcomes, and runtime-confirmed applications.
+inspect captured decisions, qualification results, and runtime-confirmed applications.
 Freehand records run references locally for all configured providers and discovers a compatible
 standalone engine for the selected local model. The engine owns independent qualification and applies
 eligible approved revisions automatically. Install and configure the native engine separately.

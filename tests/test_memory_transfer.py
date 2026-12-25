@@ -141,6 +141,9 @@ def test_standalone_engine_replays_offline_turn_and_serves_before_admission(tmp_
     assert memory_transfer.engine_status(original) == {"state": "available", "model": "qwen",
                                                         "binding": "d" * 64, "context": 262144, "approved": 0,
                                                         "automatic_verification": True}
+    reviewed = [{"session": example.h.name, "status": "rejected", "code": "DRAFT_INCOMPLETE"}]
+    runtime.history = lambda realm: reviewed if realm == memory_transfer.scope() else []
+    assert memory_transfer.inspect(config=original)["engine"]["verification"] == reviewed
 
 
 
