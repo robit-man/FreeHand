@@ -179,6 +179,12 @@ def local_input_budget(cfg: dict[str, Any]) -> int:
     return max(1, size - min(output, size - 1))
 
 
+def fallback_limit(cfg: dict[str, Any], opts: dict[str, Any], *, measured: bool) -> int:
+    size = int(cfg["context_window"])
+    edge = size - min(opts["reserve_tokens"], size // 2)
+    return min(edge, local_input_budget(cfg)) if measured or requested_output(cfg) is not None else edge
+
+
 def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
     calls, results = [], []
     if item.get("type") == "function_call":

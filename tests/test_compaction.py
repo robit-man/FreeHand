@@ -437,6 +437,41 @@ def test_fallback_needs_a_known_window_before_the_overflow(tmp_path):
     assert not a.compact_context() and seen == []
 
 
+def test_model_gets_headroom_to_shorten_its_own_transcript(tmp_path):
+    a, _ = agent(tmp_path, context_window=16384, max_output_tokens=2048, status_line=False,
+                 compaction={"enabled": False, "reserve_tokens": 2048})
+    recent = user("current request")
+    a.items = [user("old notes " + "z" * 12000), say("old progress"), recent]
+    a.save_transcript()
+    a.measure_context = lambda request, items=None: sum(
+        len(c.text(item.get("content"))) for item in (request.items if items is None else items))
+    outputs = iter([
+        call("bash", 1, command="printf preparing"),
+        call("bash", 2, command="python3 - <<'PY'\n"
+             "import json, os\nfrom pathlib import Path\n"
+             "path = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'\n"
+             "items = json.loads(path.read_text())['items']\n"
+             "path.write_text(json.dumps({'items': [items[2]]}))\nPY"),
+        say("continued"),
+    ])
+    warnings = []
+
+    def respond():
+        assert not a._compacting
+        warnings.append(sum("Low context headroom" in c.text(item.get("content")) for item in a.items))
+        return {"status": "completed", "output": [next(outputs)],
+                "usage": {"input_tokens": c.context_tokens(a), "output_tokens": 16}}
+
+    a.call_model = respond
+    assert a.run_turn(interactive=True) == ("replied", "continued")
+    assert warnings == [1, 1, 0] and recent in a.items
+    assert "context_pressure_limit" not in a.meta
+    rows = [json.loads(line) for line in (a.log_dir / "journal.jsonl").read_text().splitlines()]
+    warning, = [entry for entry in rows if entry["kind"] == "context_pressure"]
+    assert 12000 < warning["tokens_before"] < warning["input_limit"] == 14336
+    assert any(entry["kind"] == "transcript_edit" for entry in rows)
+
+
 def test_unmeasured_window_reserves_the_requested_output_before_the_call(tmp_path):
     a, _ = agent(tmp_path, context_window=8192, max_output_tokens=2048)
     a.cfg["compaction"] = {"enabled": False, "reserve_tokens": 1024}
@@ -535,6 +570,9 @@ def test_local_guard_preserves_an_oversized_unsplittable_message_without_sending
     a.call_model = lambda: pytest.fail("would send a request without output headroom")
     assert a.run_turn(interactive=True)[0] == "context_full"
     assert transcript(a.h) == a.items
+    failure, = [row for row in map(json.loads, (a.log_dir / "journal.jsonl").read_text().splitlines())
+                if row["kind"] == "compaction_failed"]
+    assert failure["tokens_before"] == 8190 and "complete conversation boundary" in failure["error"]
 
 
 def test_incomplete_chat_reply_keeps_only_complete_tool_calls():

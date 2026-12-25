@@ -1581,13 +1581,13 @@ class Agent:
         self.journal(kind, **fields)
         self.observe(kind, **fields)
 
-    def compact_context(self, *, force: bool = False, before: int | None = None) -> bool:
+    def compact_context(self, *, force: bool = False, before: int | None = None, window: int | None = None) -> bool:
         opts = _compaction.settings(self.cfg)
         if before is None:
             before = _compaction.context_tokens(self)
         # Off, compaction is still a last resort at the window's edge: a turn that overflows is lost anyway, and a
         # model that keeps its own context short never gets there. The person's start point is for opting in.
-        window = _compaction.window(self.cfg)
+        window = window or _compaction.window(self.cfg)
         limit = opts["threshold_tokens"] if opts["enabled"] else None
         budget = None
         if window:
@@ -1595,11 +1595,10 @@ class Agent:
             budget = _compaction.local_input_budget(configured)
             if opts["enabled"]:
                 limit = _compaction.threshold(configured, opts)
+                if self.measure_context is not None or _compaction.requested_output(configured) is not None:
+                    limit = min(budget, limit if limit is not None else budget)
             else:
-                reserve = min(opts["reserve_tokens"], window // 2)
-                limit = window - reserve
-            if self.measure_context is not None or _compaction.requested_output(configured) is not None:
-                limit = min(budget, limit if limit is not None else budget)
+                limit = _compaction.fallback_limit(configured, opts, measured=self.measure_context is not None)
         if not force and (limit is None or before <= limit):
             return False
         keep = opts["keep_recent_tokens"]
@@ -1617,6 +1616,8 @@ class Agent:
         else:
             prepared = _compaction.prepare(self.items, keep)
         if prepared is None:
+            self.compaction_event("compaction_failed", tokens_before=before,
+                                  error="no earlier complete conversation boundary can be removed safely")
             return False
         self._check_cancel()
         original, original_cfg = self.items, self.cfg
@@ -1712,6 +1713,24 @@ class Agent:
                               reason=reason, fallback=not opts["enabled"])
         self._restore_goal_notes = self.goal_note_reminder is not None
         return True
+
+    def warn_context_pressure(self, before: int, window: int) -> None:
+        opts = _compaction.settings(self.cfg)
+        if opts["enabled"]:
+            return
+        configured = {**self.cfg, "context_window": window}
+        limit = _compaction.fallback_limit(configured, opts, measured=self.measure_context is not None)
+        headroom = limit - before
+        if headroom > max(512, limit // 6):
+            self.meta.pop("context_pressure_limit", None)
+        elif headroom >= 256 and self.meta.get("context_pressure_limit") != limit:
+            self.append_note(f"[harness] Low context headroom: {before:,} of {limit:,} input tokens before fallback "
+                             "compaction. Shorten the editable transcript before another large read. Keep the current "
+                             "request, next steps, relevant file references, and complete tool call/result pairs.")
+            self.meta["context_pressure_limit"] = limit
+            self.journal("context_pressure", tokens_before=before, input_limit=limit)
+            self.save_transcript()
+            self.save_meta()
 
     # ---- tools ------------------------------------------------------------------------------------------------------ #
     def out_path(self, k: int) -> Path:
@@ -1982,8 +2001,11 @@ class Agent:
                 self.journal("user", text=text, queued=True, images=len(images), **delivery)
                 self.observe("delivered", text=text, images=images, **delivery)
             m["turn"] += 1
-            if not overflow_compacted and self.measure_context is None:
-                self.compact_context()
+            window = _compaction.window(self.cfg)
+            before = _compaction.context_tokens(self) if window or self.measure_context is not None else None
+            if not overflow_compacted and self.compact_context(before=before, window=window):
+                before = self.context_est
+                overflow_compacted = self.measure_context is not None
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             progress_note = progress.note() if progress is not None else None
@@ -1999,16 +2021,16 @@ class Agent:
                 self.journal("goal_note_reminder")
             if progress_note or goal_note:
                 self.save_transcript()
-            if self.measure_context is not None:
-                before = _compaction.context_tokens(self)
-                if not overflow_compacted and self.compact_context(before=before):
-                    before = self.context_est or _compaction.context_tokens(self)
-                    overflow_compacted = True
-                if before > _compaction.local_input_budget(self.cfg):
+                if before is not None:
+                    before = _compaction.context_tokens(self)
+            if window and before is not None:
+                if self.measure_context is not None and before > _compaction.local_input_budget(
+                        {**self.cfg, "context_window": window}):
                     return "context_full", (f"the request needs {before:,} input tokens and cannot reserve output "
-                                            f"within the model's {self.cfg['context_window']:,}-token window")
+                                            f"within the model's {window:,}-token window")
+                self.warn_context_pressure(before, window)
             self.observe("model_call", turn=m["turn"])
-            known_window = self.measure_context is not None or _compaction.window(self.cfg) is not None
+            known_window = self.measure_context is not None or window is not None
             checkpoint = None
             if known_window or _compaction.settings(self.cfg)["enabled"]:
                 checkpoint = _compaction.usage_checkpoint(self)

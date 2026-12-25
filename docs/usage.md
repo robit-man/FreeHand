@@ -605,7 +605,9 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 
 ### Optional fixed-threshold context compaction
 
-By default, the model decides what to keep by editing its own transcript. To enable automatic rolling summaries,
+By default, the model decides what to keep by editing its own transcript. Freehand gives it an early cue when the
+next request is approaching the context limit. The cue includes the available input budget and points the model to
+the editable transcript. To enable automatic rolling summaries,
 open **Settings → Context** in the browser or desktop app: turn on **Summarize automatically**, set where it
 starts (a token threshold), and choose how much recent context to keep. Save for new conversations, or for the current conversation and
 new defaults. A running turn finishes before the setting changes. Turning it off restores model-managed behavior
