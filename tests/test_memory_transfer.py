@@ -217,11 +217,20 @@ def test_new_referenced_artifact_is_visible_to_routing_on_its_first_follow_up(tm
                              capabilities=lambda: {"context": 8192, "tools": True, "lessons": []})
     monkeypatch.setattr(api, "discover", lambda source, model: client)
     created = transfer.features("", facts=("referenced-file-created",))[0]
+    pending = transfer.features("", facts=("pending-referenced-file",))[0]
     with memory_transfer.turn(example):
         example.meta["turn"] += 1
         assert created not in example.transfer_context().split(",")
+        assert pending not in example.transfer_context().split(",")
         example.meta["turn"] += 1
         example.meta["bash_calls"] = 1
+        assert pending not in example.transfer_context().split(",")
+        example.meta["turn"] += 1
+        example.meta["bash_calls"] = 2
+        assert pending in example.transfer_context().split(",")
+        assert pending in example.transfer_context().split(",")
+        example.meta["turn"] += 1
+        assert pending not in example.transfer_context().split(",")
         output = root / "result.json"
         output.symlink_to(external)
         assert created not in example.transfer_context().split(",")

@@ -209,15 +209,17 @@ def turn(agent):
     start_bash = agent.meta.get("bash_calls", 0)
     root, paths = _references(cfg, task)
     absent = _missing_references(root, paths)
+    pending_turn = None
     creation_turn = None
     facts = (*_facts(cfg, task), "turn-entry")
     keys = transfer.features(task, facts=facts)
 
     def decision_features(available=()):
-        nonlocal creation_turn
+        nonlocal pending_turn, creation_turn
         turn = agent.meta["turn"] - start_turn
+        bash_calls = agent.meta.get("bash_calls", 0) - start_bash
         phase = ("turn-entry",) if turn <= 1 else ("later-decision",)
-        if turn > 1 and agent.meta.get("bash_calls", 0) > start_bash:
+        if turn > 1 and bash_calls > 0:
             if turn == 2:
                 phase += ("after-first-tool-result",)
             if creation_turn is None and any(not path.is_symlink() and _regular_size(root, path) is not None
@@ -225,6 +227,10 @@ def turn(agent):
                 creation_turn = turn
             if creation_turn == turn:
                 phase += ("referenced-file-created",)
+            if pending_turn is None and creation_turn is None and bash_calls > 1 and _missing_references(root, absent):
+                pending_turn = turn
+            if pending_turn == turn and creation_turn is None:
+                phase += ("pending-referenced-file",)
         return transfer.features(task, facts=(*_facts(cfg, task), *phase), available=available)
 
     try:
