@@ -152,8 +152,9 @@ def test_neural_commits_drawer_shows_independent_transfer_results(page, monkeypa
     from freehand import memory_transfer
 
     receipt = {"reason": "decisive_regression", "scheduled": 5, "rows": [
-        {"frozen": {"correct": True, "tool_calls": 4}, "text": {"correct": True, "tool_calls": 3},
-         "native": {"correct": False, "tool_calls": 2}},
+        {"frozen": {"correct": True, "tool_calls": 4, "elapsed_s": 10},
+         "text": {"correct": True, "tool_calls": 3, "elapsed_s": 7},
+         "native": {"correct": False, "tool_calls": 2, "elapsed_s": 6}},
     ]}
     verification = [{"session": "reviewed-session", "status": "rejected", "revision": "a" * 64, "receipt": receipt}]
     application = {"session": "applied-session", "kind": "application", "model": "Local model", "turn": 1,
@@ -170,7 +171,7 @@ def test_neural_commits_drawer_shows_independent_transfer_results(page, monkeypa
     assert "Revision rejected" in page.eval("document.querySelector('.memory-run').textContent")
     assert "Decisive regression" in page.eval("document.querySelector('.memory-run').textContent")
     assert page.eval("[...document.querySelector('.memory-run').querySelectorAll('tbody tr')].map(r => r.textContent)") == [
-        "Frozen1/14", "Text1/13", "Native0/12",
+        "Frozen1/1410", "Text1/137", "Native0/126",
     ]
     assert page.eval("document.querySelector('.memory-run meter').value") == 0.125
     assert not page.exceptions

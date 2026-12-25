@@ -86,7 +86,9 @@ def _transfer(data: dict) -> Group:
             for arm in ("frozen", "text", "native"):
                 correct = sum(row[arm]["correct"] for row in scores)
                 tools = sum(row[arm]["tool_calls"] for row in scores)
-                details.append((arm.capitalize(), f"{correct}/{len(scores)} correct · {tools} tool calls"))
+                seconds = [row[arm].get("elapsed_s") for row in scores]
+                duration = f" · {sum(seconds):.1f} s" if all(value is not None for value in seconds) else ""
+                details.append((arm.capitalize(), f"{correct}/{len(scores)} correct · {tools} tool calls{duration}"))
         panels.append(_summary("Independent verification", details))
     for run in data["runs"]:
         activation = run.get("activation")

@@ -241,11 +241,14 @@
       if (reason) card.append(el("p", "lede", cap(reason.toLowerCase().replaceAll("_", " "))));
       const rows = check.receipt?.rows || [];
       if (rows.length) {
-        const details = benchmarkTable(["Arm", "Correct", "Tool calls"],
-          [["Frozen", "frozen"], ["Text", "text"], ["Native", "native"]].map(([name, arm]) => [
+        const arms = [["Frozen", "frozen"], ["Text", "text"], ["Native", "native"]];
+        const hasTime = rows.every((row) => arms.every(([, arm]) => Number.isFinite(row[arm].elapsed_s)));
+        const columns = ["Arm", "Correct", "Tool calls", ...(hasTime ? ["Seconds"] : [])];
+        const details = benchmarkTable(columns, arms.map(([name, arm]) => [
             name, el("td", "", `${rows.filter((row) => row[arm].correct).length}/${rows.length}`),
             el("td", "", number(rows.reduce((total, row) => total + row[arm].tool_calls, 0))),
-          ]));
+            ...(hasTime ? [el("td", "", number(rows.reduce((total, row) => total + row[arm].elapsed_s, 0)))] : []),
+        ]));
         const scheduled = check.receipt.scheduled ?? rows.length;
         card.append(benchmarkDetails(`${rows.length} of ${scheduled} cold cases evaluated`, details));
       }
