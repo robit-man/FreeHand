@@ -393,19 +393,18 @@ class Controller:
         self.journal_size = self._journal_size()
 
     def watch(self) -> None:
-        """Follow another process's turn: when the journal grows while nothing runs here, the page gets the session
-        again as it now is ("external"), with whether that turn still runs; once it ends, this agent takes up its
-        transcript, so the next message here goes on from it."""
+        """Follow turns in another process, including starts before anything is written to the journal."""
         while not self.closed:
             time.sleep(WATCH_EVERY_S)
             if self.busy:
                 continue
             size = self._journal_size()
-            if size == self.journal_size and not self.elsewhere:
+            changed = size != self.journal_size
+            if not (changed or self.elsewhere or self.listeners):
                 continue
             was = self.elsewhere
             now = self.locked_elsewhere()
-            if size == self.journal_size and now == was:
+            if not changed and now == was:
                 continue
             with self.lock:
                 if self.busy or self.closed:
@@ -420,8 +419,12 @@ class Controller:
                 if not now:
                     self.agent.sync()
                     self.fresh = self.fresh and not self.agent.items
-                asks = [e for e in shown if e["type"] == "user" and not e.get("queued")]
-                self.elsewhere_since = ((asks[-1].get("at") if asks else None) or time.time()) if now else None
+                if not now:
+                    self.elsewhere_since = None
+                elif self.elsewhere_since is None:
+                    ask = next((e.get("at") for e in reversed(shown)
+                                if e["type"] == "user" and not e.get("queued")), None) if changed else None
+                    self.elsewhere_since = ask or time.time()
                 self.emit({"type": "external", "state": self.state(), "history": shown, "done": was and not now})
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:

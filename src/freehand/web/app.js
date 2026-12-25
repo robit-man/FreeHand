@@ -1992,9 +1992,9 @@ function drawHistory(history, busy = false) {
   view.clock = 0;
   setWorking(false);
   log.replaceChildren();
-  if (!history.length) { log.append(welcome()); toBottom(); return; }
+  if (!history.length && !busy) { log.append(welcome()); toBottom(); return; }
   const last = history[history.length - 1];
-  const running = busy && last.type === "tool" && !last.done;     // opened mid-turn: this command is still going
+  const running = busy && last?.type === "tool" && !last.done;    // opened mid-turn: this command is still going
   view.replaying = true;
   for (const ev of running ? history.slice(0, -1) : history) show(ev);
   closeBlocks();

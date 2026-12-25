@@ -26,6 +26,7 @@ from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say
 from freehand import server, session
 from freehand.runtime import providers, wsclient
+from freehand.runtime.agent import Agent, fcntl
 
 
 def _find_chrome() -> str | None:
@@ -212,6 +213,32 @@ def chrome_page(chrome_binary):
         yield page
     finally:
         page.close()
+
+
+@pytest.mark.skipif(fcntl is None, reason="This platform does not provide the session lock")
+def test_web_follows_an_external_run_before_its_first_journal_entry(tmp_path, isolated_home, chrome_page):
+    srv = FakeResponses([])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    try:
+        controller = httpd.RequestHandlerClass.hub.create(tmp_path)
+        actor = Agent(controller.dir)
+        chrome_page.eval(f"void openSession({controller.dir.name!r})")
+        chrome_page.wait_for("view.stream?.readyState === 1 && Boolean(document.querySelector('#log .welcome'))")
+        chrome_page.eval("window.initialStream = view.stream")
+
+        with actor._session_lock():
+            chrome_page.wait_for("view.state?.elsewhere && Boolean(document.querySelector('#log .turn.live'))")
+            assert not chrome_page.eval("Boolean(document.querySelector('#log .welcome'))")
+            assert chrome_page.eval("view.state.since > 0")
+            actor.journal("assistant", text="Activity from the other process")
+            chrome_page.wait_for("document.getElementById('log').innerText.includes('Activity from the other process')")
+
+        chrome_page.wait_for("view.state && !view.state.elsewhere && !document.querySelector('#log .turn.live')")
+        assert chrome_page.eval("view.stream === window.initialStream")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
 
 
 def test_urls_built_with_an_asset_ticket_stay_good_while_the_page_is_open(
