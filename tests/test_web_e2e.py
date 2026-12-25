@@ -1199,18 +1199,31 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         srv.close()
 
 
-def test_neural_transfer_shows_observed_web_turn(tmp_path, isolated_home, chrome_page):
-    pytest.importorskip("neural_commits_bridge.transfer")
+def test_neural_transfer_updates_while_the_catalog_is_pending(tmp_path, isolated_home, chrome_page):
+    pytest.importorskip("neural_commits_bridge.engine")
     srv = FakeResponses([[say("The observed reply")]])
     httpd = _serve_page(tmp_path, srv, chrome_page)
     try:
-        _type(chrome_page, "Check the dashboard")
-        _press(chrome_page, "Enter", 13)
-        chrome_page.wait_for("view.state && !view.state.busy && document.body.innerText.includes('The observed reply')")
+        sid = httpd.RequestHandlerClass.hub.create(tmp_path).dir.name
+        chrome_page.eval(f"void openSession({sid!r})")
+        chrome_page.wait_for("view.stream?.readyState === 1")
+        chrome_page.eval("""(() => {
+          const original = api;
+          api = (path, ...args) => {
+            if (!path.startsWith('/api/memory/catalog?')) return original(path, ...args);
+            window.pendingCatalog = true;
+            return new Promise(() => {});
+          };
+        })()""")
         chrome_page.eval("document.querySelector('#memory-panel').click()")
-        chrome_page.wait_for("document.querySelector('.memory-panel')?.innerText.includes('Decision observed')")
-        assert chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Run replied')")
-        assert chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Recording activity')")
+        chrome_page.wait_for("window.pendingCatalog && "
+                             "document.querySelector('.memory-panel')?.innerText.includes('Recording activity')")
+        assert "Decision observed" not in chrome_page.eval("document.querySelector('.memory-panel').innerText")
+        assert chrome_page.eval(f"api('/api/sessions/{sid}/message', {{text: 'Check the dashboard'}})") == {
+            "result": "started"
+        }
+        chrome_page.wait_for("document.querySelector('.memory-panel')?.innerText.includes('Run replied')")
+        assert chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Decision observed')")
         assert not chrome_page.eval("document.querySelector('.memory-panel').innerText.includes('Revision applied')")
         assert not chrome_page.exceptions
     finally:

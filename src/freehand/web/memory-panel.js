@@ -327,7 +327,8 @@
     board.append(benchmarks, activity, transfer, el("h3", "", "Capabilities"), support, el("h3", "", "Native overlay"), overlay,
                  el("h3", "", "Claim revisions"), search, catalog);
     openDrawer("memory", "Neural Commits", [refresh], [board]);
-    let scope = "", generation = 0, timer;
+    let scope = "", generation = 0;
+    const timers = new Set();
     const renders = new Map();
     const active = () => view.drawer === "memory" && board.isConnected;
     function render(target, result, draw) {
@@ -338,31 +339,35 @@
       if (data.error) target.replaceChildren(el("p", "lede", data.error));
       else draw(target, data);
     }
-    async function load() {
-      clearTimeout(timer);
-      if (!active()) return;
+    function load() {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
       const stamp = ++generation;
-      const params = new URLSearchParams({ scope });
-      if (view.session) params.set("session", view.session);
-      const records = Promise.allSettled([api("/api/memory/benchmarks"), api("/api/memory/activity"),
-        api("/api/memory/transfer?" + params)]).then(([results, runs, transfers]) => {
-          if (!active() || stamp !== generation) return;
-          render(benchmarks, results, benchmarkHistory);
-          render(activity, runs, activityHistory);
-          render(transfer, transfers, transferHistory);
-        });
-      const [claims, state] = await Promise.allSettled([
-        api(`/api/memory/catalog?${params}`), api("/api/memory/overlay"),
-      ]);
-      if (!active() || stamp !== generation) return;
-      render(catalog, claims, claimHistory);
-      render(overlay, state, overlayDiff);
-      render(support, { status: "fulfilled", value: {
-        binding: claims.value?.binding, workflow: claims.value?.workflow_scope, overlay: state.value?.overlay,
-        claimsUnavailable: claims.status === "rejected", overlayUnavailable: state.status === "rejected",
-      } }, capabilities);
-      await records;
-      if (active() && stamp === generation) timer = setTimeout(load, document.hidden ? 15000 : 4000);
+      const current = () => active() && stamp === generation;
+      function watch(paths, draw) {
+        async function update() {
+          if (!current()) return;
+          const params = new URLSearchParams({ scope });
+          if (view.session) params.set("session", view.session);
+          const results = await Promise.allSettled(paths.map((path) => api(path + (path.endsWith("?") ? params : ""))));
+          if (!current()) return;
+          draw(results);
+          const timer = setTimeout(() => { timers.delete(timer); void update(); }, document.hidden ? 15000 : 4000);
+          timers.add(timer);
+        }
+        void update();
+      }
+      watch(["/api/memory/benchmarks"], ([result]) => render(benchmarks, result, benchmarkHistory));
+      watch(["/api/memory/activity"], ([result]) => render(activity, result, activityHistory));
+      watch(["/api/memory/transfer?"], ([result]) => render(transfer, result, transferHistory));
+      watch(["/api/memory/catalog?", "/api/memory/overlay"], ([claims, state]) => {
+        render(catalog, claims, claimHistory);
+        render(overlay, state, overlayDiff);
+        render(support, { status: "fulfilled", value: {
+          binding: claims.value?.binding, workflow: claims.value?.workflow_scope, overlay: state.value?.overlay,
+          claimsUnavailable: claims.status === "rejected", overlayUnavailable: state.status === "rejected",
+        } }, capabilities);
+      });
     }
     refresh.addEventListener("click", load);
     search.addEventListener("submit", (event) => {
