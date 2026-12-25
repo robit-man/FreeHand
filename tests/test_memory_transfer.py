@@ -253,7 +253,8 @@ def test_tool_failure_routes_only_the_following_decision_and_keeps_existing_hook
     assert captured == [("exit 7", 7, 0.1), ("true", 0, 0.2)]
 
 
-def test_new_referenced_artifact_is_visible_to_routing_on_its_first_follow_up(tmp_path, monkeypatch):
+@pytest.mark.parametrize("exit_code, displayed", [(0, 2), (0, 3), (7, 2)])
+def test_new_referenced_artifact_is_visible_to_routing_on_its_first_follow_up(tmp_path, monkeypatch, exit_code, displayed):
     api = pytest.importorskip("neural_commits_bridge.engine")
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "state"))
     root = tmp_path / "work"
@@ -269,6 +270,7 @@ def test_new_referenced_artifact_is_visible_to_routing_on_its_first_follow_up(tm
     monkeypatch.setattr(api, "discover", lambda source, model: client)
     created = transfer.features("", facts=("referenced-file-created",))[0]
     pending = transfer.features("", facts=("pending-referenced-file",))[0]
+    shown = transfer.features("", facts=("referenced-file-output-shown",))[0]
     with memory_transfer.turn(example):
         example.meta["turn"] += 1
         assert created not in example.transfer_context().split(",")
@@ -280,14 +282,19 @@ def test_new_referenced_artifact_is_visible_to_routing_on_its_first_follow_up(tm
         example.meta["bash_calls"] = 2
         assert pending in example.transfer_context().split(",")
         assert pending in example.transfer_context().split(",")
+        example.post_bash_hook("write result", exit_code, 0.1)
+        example.items.append({"role": "tool", "content": f'{{"count": {displayed}}}\n[exit {exit_code}, 0.1s]'})
         example.meta["turn"] += 1
         assert pending not in example.transfer_context().split(",")
         output = root / "result.json"
         output.symlink_to(external)
         assert created not in example.transfer_context().split(",")
+        assert shown not in example.transfer_context().split(",")
         output.unlink()
-        output.write_text("{}")
+        output.write_text('{"count":2}')
         assert created in example.transfer_context().split(",")
         assert created in example.transfer_context().split(",")  # A request retry keeps its original decision phase.
+        assert (shown in example.transfer_context().split(",")) == (exit_code == 0 and displayed == 2)
         example.meta["turn"] += 1
         assert created not in example.transfer_context().split(",")
+        assert shown not in example.transfer_context().split(",")

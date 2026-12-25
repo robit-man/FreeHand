@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from hashlib import sha256
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,8 @@ MISSING = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Err
 
 
 FILE_REFERENCE = re.compile(r"(?<![\w:/~-])[\w-][\w./-]{0,240}\.[A-Za-z0-9]{1,12}(?![\w/])")
+SUCCESSFUL_BASH_RESULT = re.compile(r"\[exit 0(?:, [\d.]+s)?\]$")
+VISIBLE_OUTPUT_BYTES = 32768
 
 
 def _references(cfg, text):
@@ -55,6 +58,57 @@ def _missing_references(root, paths):
         except (OSError, RuntimeError):
             continue
     return tuple(missing)
+
+
+def _shown_file(root, paths, items):
+    """Recognize file contents the model actually received after successful Bash work."""
+    results = []
+    for item in reversed(items[-8:]):
+        if item.get("role") != "tool":
+            break
+        content = item.get("content")
+        if isinstance(content, str) and len(content) <= VISIBLE_OUTPUT_BYTES:
+            if status := SUCCESSFUL_BASH_RESULT.search(content):
+                results.append(content[:status.start()].strip())
+    if not results:
+        return False
+
+    for path in paths:
+        try:
+            resolved = path.resolve(strict=True)
+            if path.is_symlink() or not resolved.is_relative_to(root):
+                continue
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            with os.fdopen(os.open(resolved, flags), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= VISIBLE_OUTPUT_BYTES:
+                    continue
+                raw = stream.read(VISIBLE_OUTPUT_BYTES + 1)
+            if len(raw) > VISIBLE_OUTPUT_BYTES:
+                continue
+            text = raw.decode("utf-8").strip()
+        except (OSError, RuntimeError, UnicodeError):
+            continue
+        if not text:
+            continue
+        if any(f"\n{text}\n" in f"\n{result}\n" for result in results):
+            return True
+        if path.suffix.lower() != ".json":
+            continue
+        try:
+            expected = json.dumps(json.loads(text), sort_keys=True, allow_nan=False)
+        except (ValueError, RecursionError):
+            continue
+        decoder = json.JSONDecoder()
+        for result in results:
+            for match in islice(re.finditer(r"(?m)^[ \t]*[\[{]", result), 8):
+                try:
+                    actual, _ = decoder.raw_decode(result, match.end() - 1)
+                    if json.dumps(actual, sort_keys=True, allow_nan=False) == expected:
+                        return True
+                except (ValueError, RecursionError):
+                    pass
+    return False
 
 
 def _facts(cfg, text):
@@ -211,12 +265,14 @@ def turn(agent):
     absent = _missing_references(root, paths)
     pending_turn = None
     creation_turn = None
+    shown_turn = None
     failed_at = None
+    succeeded_at = None
     facts = (*_facts(cfg, task), "turn-entry")
     keys = transfer.features(task, facts=facts)
 
     def decision_features(available=()):
-        nonlocal pending_turn, creation_turn
+        nonlocal pending_turn, creation_turn, shown_turn
         turn = agent.meta["turn"] - start_turn
         bash_calls = agent.meta.get("bash_calls", 0) - start_bash
         phase = ("turn-entry",) if turn <= 1 else ("later-decision",)
@@ -230,6 +286,11 @@ def turn(agent):
                 creation_turn = turn
             if creation_turn == turn:
                 phase += ("referenced-file-created",)
+            if (shown_turn is None and succeeded_at == agent.meta["turn"] - 1 and failed_at != succeeded_at
+                    and _shown_file(root, absent, agent.items)):
+                shown_turn = turn
+            if shown_turn == turn:
+                phase += ("referenced-file-output-shown",)
             if pending_turn is None and creation_turn is None and bash_calls > 1 and _missing_references(root, absent):
                 pending_turn = turn
             if pending_turn == turn and creation_turn is None:
@@ -343,8 +404,10 @@ def turn(agent):
     post_bash_hook = getattr(agent, "post_bash_hook", None)
 
     def observe_bash(command, exit_code, duration):
-        nonlocal failed_at
-        if exit_code != 0:
+        nonlocal failed_at, succeeded_at
+        if exit_code == 0:
+            succeeded_at = agent.meta["turn"]
+        else:
             failed_at = agent.meta["turn"]
         if post_bash_hook is not None:
             post_bash_hook(command, exit_code, duration)

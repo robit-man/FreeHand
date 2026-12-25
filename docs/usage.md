@@ -665,6 +665,9 @@ when they match. Eligible requests keep the selected model and standard tools. F
 revision IDs and activation coordinates outside the conversation. The bridge saves run references for retry when
 a matching engine is temporarily unavailable.
 
+Completion lessons can require evidence that a successful tool result showed the contents of a requested file.
+Freehand checks that evidence against the saved file. The independent verifier still checks task correctness.
+
 The engine owner installs and configures the native runtime and verifier once. Freehand continues to capture
 observations for providers with no compatible native runtime. Existing owner-only `neural-transfer.json` profiles
 can still pin an origin, binding and model explicitly.
