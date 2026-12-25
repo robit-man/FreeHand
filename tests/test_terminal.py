@@ -169,12 +169,13 @@ def test_memory_command_explores_capabilities_revisions_and_native_output_deltas
     console = Console(file=output, width=120, force_terminal=False)
     monkeypatch.setattr(app.renderer, "info", console.print)
     monkeypatch.setattr(app, "wait", lambda label, work: (True, work()))
-    picks = iter((("refresh", None), 0, 1, 2))
+    picks = iter((("refresh", None), 0, 1, 2, 3))
     monkeypatch.setattr(app, "select", lambda *args, **kwargs: next(picks))
-    for _ in range(3):
+    for _ in range(4):
         app.command("/memory")
     text = output.getvalue()
-    for expected in ("Capabilities", "lab:q4", "Native overlay", "-0.25", "42 percent → 61 percent", "test fixture"):
+    for expected in ("Capabilities", "lab:q4", "Native overlay", "-0.25", "Behavior transfer",
+                     "42 percent → 61 percent", "test fixture"):
         assert expected in text
 
 
