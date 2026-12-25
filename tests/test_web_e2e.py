@@ -230,6 +230,8 @@ def test_web_follows_an_external_run_before_its_first_journal_entry(tmp_path, is
             chrome_page.wait_for("view.state?.elsewhere && Boolean(document.querySelector('#log .turn.live'))")
             assert not chrome_page.eval("Boolean(document.querySelector('#log .welcome'))")
             assert chrome_page.eval("view.state.since > 0")
+            actor.journal("context_pressure", tokens_before=880000, input_limit=950000)
+            chrome_page.wait_for("document.getElementById('log').innerText.includes('Low context headroom')")
             actor.journal("assistant", text="Activity from the other process")
             chrome_page.wait_for("document.getElementById('log').innerText.includes('Activity from the other process')")
 

@@ -1728,7 +1728,7 @@ class Agent:
                              "compaction. Shorten the editable transcript before another large read. Keep the current "
                              "request, next steps, relevant file references, and complete tool call/result pairs.")
             self.meta["context_pressure_limit"] = limit
-            self.journal("context_pressure", tokens_before=before, input_limit=limit)
+            self.compaction_event("context_pressure", tokens_before=before, input_limit=limit)
             self.save_transcript()
             self.save_meta()
 

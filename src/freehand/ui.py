@@ -130,6 +130,9 @@ NOT_VERBS = {"anything", "billing", "ceiling", "evening", "everything", "morning
 
 
 def compaction_note(data: dict[str, Any]) -> str:
+    if data.get("input_limit"):
+        return (f"Low context headroom. The next request uses about {int(data.get('tokens_before') or 0):,} of "
+                f"{int(data['input_limit']):,} input tokens before fallback compaction.")
     if data.get("error"):
         return "Context compaction skipped: " + str(data["error"])
     head = "Context nearly full, compacted as a fallback" if data.get("fallback") else "Context compacted"
@@ -914,7 +917,7 @@ class Renderer:
                 self.notice(f"{message['sender']} · {message['kind']} · {tui.fit(message['text'], 180)}")
         elif kind == "compaction_start":
             self.spinner.start("compacting context")
-        elif kind in ("compaction", "compaction_failed"):
+        elif kind in ("compaction", "compaction_failed", "context_pressure"):
             self.notice(compaction_note(data), "warn" if data.get("error") else "dim")
             self.spinner.start("thinking")
         elif kind == "transcript_edit":
@@ -1329,7 +1332,7 @@ class Renderer:
                     "images_before": entry.get("images_before"), "images_after": entry.get("images_after"),
                     "viewed": entry.get("viewed")}
             self.images_viewed(data) if data["viewed"] else self.context_edit(data)
-        elif k in ("compaction", "compaction_failed"):
+        elif k in ("compaction", "compaction_failed", "context_pressure"):
             self.notice(compaction_note(entry), "warn" if entry.get("error") else "dim")
         elif k == "interrupt":
             self.interrupted()
@@ -4521,7 +4524,8 @@ class JsonEvents:
             self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
-        elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed", "local_inference"):
+        elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed",
+                      "context_pressure", "local_inference"):
             self.emit({"type": kind, **data})
 
     def close_line(self) -> None:

@@ -1806,6 +1806,7 @@ function showEvent(ev) {
       add(el("div", "note", "Compacting context…"));
       break;
     case "compaction":
+    case "context_pressure":
       closeBlocks();
       endGroup();
       add(el("div", "note", ev.note));

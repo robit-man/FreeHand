@@ -120,8 +120,8 @@ def history(d: Path) -> list[dict[str, Any]]:
         elif k == "edit":
             keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after")
             out.append(edit_event({key: e.get(key) for key in keys}, bool(e.get("you"))))
-        elif k in ("compaction", "compaction_failed"):
-            out.append({"type": "compaction", "note": ui.compaction_note(e)})
+        elif k in ("compaction", "compaction_failed", "context_pressure"):
+            out.append({"type": k if k == "context_pressure" else "compaction", "note": ui.compaction_note(e)})
         elif k == "interrupt":
             if out and out[-1]["type"] == "assistant":
                 out[-1]["cut"] = True                    # what the model was writing when it was stopped
@@ -456,8 +456,9 @@ class Controller:
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
         elif kind == "compaction_start":
             self.emit({"type": kind})
-        elif kind in ("compaction", "compaction_failed"):
-            self.emit({"type": "compaction", "note": ui.compaction_note(data), "state": self.state()})
+        elif kind in ("compaction", "compaction_failed", "context_pressure"):
+            self.emit({"type": kind if kind == "context_pressure" else "compaction",
+                       "note": ui.compaction_note(data), "state": self.state()})
         elif kind == "transcript_edit":
             self.emit({**edit_event(data, data.get("when") == "between turns"), "state": self.state()})
         elif kind == "delivered":

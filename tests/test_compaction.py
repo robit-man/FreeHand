@@ -438,6 +438,7 @@ def test_fallback_needs_a_known_window_before_the_overflow(tmp_path):
 
 
 def test_model_gets_headroom_to_shorten_its_own_transcript(tmp_path):
+    from freehand import control, export
     a, _ = agent(tmp_path, context_window=16384, max_output_tokens=2048, status_line=False,
                  compaction={"enabled": False, "reserve_tokens": 2048})
     recent = user("current request")
@@ -470,6 +471,9 @@ def test_model_gets_headroom_to_shorten_its_own_transcript(tmp_path):
     warning, = [entry for entry in rows if entry["kind"] == "context_pressure"]
     assert 12000 < warning["tokens_before"] < warning["input_limit"] == 14336
     assert any(entry["kind"] == "transcript_edit" for entry in rows)
+    notice, = [entry for entry in control.history(a.h) if entry["type"] == "context_pressure"]
+    assert "14,336 input tokens before fallback compaction" in notice["note"]
+    assert notice["note"] in export.export_html(a.h)
 
 
 def test_unmeasured_window_reserves_the_requested_output_before_the_call(tmp_path):

@@ -197,8 +197,9 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
                    "after": ev.get("items_after"), "tokens_before": ev.get("tokens_before"),
                    "tokens_after_est": ev.get("tokens_after_est"), "images_before": ev.get("images_before"),
                    "images_after": ev.get("images_after"), "viewed": ev.get("viewed")}
-        elif kind in ("compaction", "compaction_failed"):
-            yield {"kind": kind, **{k: ev.get(k) for k in ("tokens_before", "estimated_tokens_after", "error", "archive")}}
+        elif kind in ("compaction", "compaction_failed", "context_pressure"):
+            yield {"kind": kind, **{k: ev.get(k) for k in ("tokens_before", "estimated_tokens_after", "input_limit",
+                                                         "error", "archive", "fallback")}}
         elif kind == "interrupt":
             yield {"kind": "interrupt", "ts": ev.get("ts")}
         elif kind == "reasoning":
@@ -401,7 +402,7 @@ def export_html(d: Path) -> str:
             who = "You edited the context" if e["you"] else "The model edited its context"
             from freehand.ui import edit_note
             out.append(f'<div class="note">✂ {who}: {html.escape(edit_note(e))}</div>')
-        elif k in ("compaction", "compaction_failed"):
+        elif k in ("compaction", "compaction_failed", "context_pressure"):
             from freehand.ui import compaction_note
             out.append(f'<div class="note">{html.escape(compaction_note(e))}</div>')
         elif k == "interrupt":
