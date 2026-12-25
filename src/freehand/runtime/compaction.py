@@ -167,11 +167,15 @@ def context_tokens(agent: Any, items: list[dict[str, Any]] | None = None) -> int
     return estimate(agent.prompt) + estimate(agent.tools) + estimate(items)
 
 
-def local_input_budget(cfg: dict[str, Any]) -> int:
-    size = int(cfg["context_window"])
+def requested_output(cfg: dict[str, Any]) -> int | None:
     extra = cfg.get("request_extra") or {}
     output = extra.get("max_tokens") or extra.get("max_completion_tokens") or cfg.get("max_output_tokens")
-    output = output if type(output) is int and output > 0 else size // 4
+    return output if type(output) is int and output > 0 else None
+
+
+def local_input_budget(cfg: dict[str, Any]) -> int:
+    size = int(cfg["context_window"])
+    output = requested_output(cfg) or size // 4
     return max(1, size - min(output, size - 1))
 
 

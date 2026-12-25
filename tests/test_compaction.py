@@ -437,6 +437,16 @@ def test_fallback_needs_a_known_window_before_the_overflow(tmp_path):
     assert not a.compact_context() and seen == []
 
 
+def test_unmeasured_window_reserves_the_requested_output_before_the_call(tmp_path):
+    a, _ = agent(tmp_path, context_window=8192, max_output_tokens=2048)
+    a.cfg["compaction"] = {"enabled": False, "reserve_tokens": 1024}
+    seen = summarizing(a)
+    assert a.measure_context is None
+    assert not a.compact_context(before=6144)
+    assert a.compact_context(before=6145)
+    assert seen == [True]
+
+
 def test_fallback_bounds_default_retention_for_small_unmeasured_windows(tmp_path):
     a, _ = agent(tmp_path, context_window=8192, max_output_tokens=2048)
     a.cfg["compaction"] = {"enabled": False}

@@ -1520,7 +1520,7 @@ class Agent:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
         `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
         self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
-        if getattr(self, "transfer_record", None) is not None:
+        if not self._compacting and getattr(self, "transfer_record", None) is not None:
             self.transfer_record("decision", "observed")
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
@@ -1598,7 +1598,7 @@ class Agent:
             else:
                 reserve = min(opts["reserve_tokens"], window // 2)
                 limit = window - reserve
-            if self.measure_context is not None:
+            if self.measure_context is not None or _compaction.requested_output(configured) is not None:
                 limit = min(budget, limit if limit is not None else budget)
         if not force and (limit is None or before <= limit):
             return False
@@ -2092,8 +2092,12 @@ class Agent:
                 self.save_transcript()
                 self.save_meta()
                 return "stopped_refusal", refused
-            if self.measure_context is not None and resp.get("status") == "incomplete":
-                resp["_discard_partial_tool_calls"] = True
+            if resp.get("status") == "incomplete":
+                window = _compaction.window(self.cfg)
+                at_edge = window and m["last_context_tokens"] >= _compaction.local_input_budget(
+                    {**self.cfg, "context_window": window})
+                if self.measure_context is not None or at_edge:
+                    resp["_discard_partial_tool_calls"] = True
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns

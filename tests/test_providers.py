@@ -377,6 +377,28 @@ def test_chat_recovers_from_truncated_tool_arguments(tmp_path):
     assert meta(h)["finish_summary"] == "Recovered."
 
 
+def test_chat_discards_partial_calls_at_the_context_boundary_and_keeps_the_trace(tmp_path):
+    from freehand.runtime import calltrace
+
+    marker = tmp_path / "unexpected-execution"
+    partial = json.dumps({"command": f"touch '{marker}'"})[:-2]
+    extra = {"function": {"name": "bash", "arguments": partial}}
+    srv = FakeChat([{"tool_calls": [("bash", {}, extra)], "finish_reason": "length"},
+                    {"content": "Recovered."}], usage={"prompt_tokens": 65505, "completion_tokens": 31})
+    try:
+        h = chat_session(tmp_path, srv.url, context_window=65536, max_output_tokens=1024)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert not marker.exists()
+    assert all(not row.get("tool_calls") for row in srv.requests[1]["messages"])
+    assert meta(h)["tool_calls"] == 0
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    first = min(trace.requests)
+    assert trace.check(first)
+    assert trace.output(first)["tool_calls"][0]["function"]["arguments"] == partial
+
+
 def test_chat_service_that_ignores_stream_still_works(tmp_path):
     srv = FakeChat([("json", {"content": "json ok"})])
     try:

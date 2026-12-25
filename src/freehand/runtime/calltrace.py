@@ -175,8 +175,13 @@ class Reader:
     def check(self, n: int) -> bool:
         return _sha(json.dumps(self.body(n)).encode("utf-8")) == self.requests[n]["sha"]
 
-    def output(self, n: int) -> list[Any] | None:
+    def output(self, n: int) -> list[Any] | dict[str, Any] | None:
         for rec in self.responses.get(n, []):
-            if rec.get("ok") and isinstance(rec.get("output"), list):
-                return [self.blobs[h] for h in rec["output"]]
+            if not rec.get("ok"):
+                continue
+            output = rec.get("output")
+            if isinstance(output, list):
+                return [self.blobs[h] for h in output]
+            if isinstance(output, dict):
+                return output
         return None
