@@ -22,26 +22,49 @@ MISSING = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Err
 FILE_REFERENCE = re.compile(r"(?<![\w:/~-])[\w-][\w./-]{0,240}\.[A-Za-z0-9]{1,12}(?![\w/])")
 
 
-def _facts(cfg, text):
-    """Resolve bounded host facts independently of any requested or generated claims."""
+def _references(cfg, text):
     directory = cfg.get("workdir")
-    limit = cfg.get("tool_output_max_chars")
-    if not isinstance(directory, str) or type(limit) is not int or limit < 1:
-        return ()
+    if not isinstance(directory, str):
+        return None, ()
     try:
         root = Path(directory).resolve(strict=True)
     except (OSError, RuntimeError):
-        return ()
-    for name in list(dict.fromkeys(FILE_REFERENCE.findall(text[:32768])))[:24]:
+        return None, ()
+    names = tuple(dict.fromkeys(FILE_REFERENCE.findall(text[:32768])))[:24]
+    return root, tuple(root / name for name in names)
+
+
+def _regular_size(root, path):
+    try:
+        resolved = path.resolve(strict=True)
+        if resolved.is_relative_to(root):
+            info = resolved.stat()
+            if stat.S_ISREG(info.st_mode):
+                return info.st_size
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+def _missing_references(root, paths):
+    missing = []
+    for path in paths:
         try:
-            path = (root / name).resolve(strict=True)
-            if not path.is_relative_to(root):
-                continue
-            info = path.stat()
-            if stat.S_ISREG(info.st_mode) and info.st_size > limit:
-                return ("referenced-file-over-tool-budget",)
+            if path.resolve().is_relative_to(root) and not path.is_symlink() and not path.exists():
+                missing.append(path)
         except (OSError, RuntimeError):
             continue
+    return tuple(missing)
+
+
+def _facts(cfg, text):
+    """Resolve bounded host facts independently of any requested or generated claims."""
+    limit = cfg.get("tool_output_max_chars")
+    if type(limit) is not int or limit < 1:
+        return ()
+    root, paths = _references(cfg, text)
+    if any((size := _regular_size(root, path)) is not None and size > limit for path in paths):
+        return ("referenced-file-over-tool-budget",)
     return ()
 
 
@@ -184,14 +207,24 @@ def turn(agent):
     task = _task(agent.items)
     start_turn = agent.meta["turn"]
     start_bash = agent.meta.get("bash_calls", 0)
+    root, paths = _references(cfg, task)
+    absent = _missing_references(root, paths)
+    creation_turn = None
     facts = (*_facts(cfg, task), "turn-entry")
     keys = transfer.features(task, facts=facts)
 
     def decision_features(available=()):
+        nonlocal creation_turn
         turn = agent.meta["turn"] - start_turn
         phase = ("turn-entry",) if turn <= 1 else ("later-decision",)
-        if turn == 2 and agent.meta.get("bash_calls", 0) > start_bash:
-            phase += ("after-first-tool-result",)
+        if turn > 1 and agent.meta.get("bash_calls", 0) > start_bash:
+            if turn == 2:
+                phase += ("after-first-tool-result",)
+            if creation_turn is None and any(not path.is_symlink() and _regular_size(root, path) is not None
+                                             for path in absent):
+                creation_turn = turn
+            if creation_turn == turn:
+                phase += ("referenced-file-created",)
         return transfer.features(task, facts=(*_facts(cfg, task), *phase), available=available)
 
     try:

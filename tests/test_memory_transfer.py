@@ -200,3 +200,34 @@ def test_verified_decision_phase_changes_after_the_first_response(tmp_path, monk
         assert first_result in set(example.transfer_context().split(",")[1:])
         example.meta["turn"] += 1
         assert first_result not in set(example.transfer_context().split(",")[1:])
+
+
+def test_new_referenced_artifact_is_visible_to_routing_on_its_first_follow_up(tmp_path, monkeypatch):
+    api = pytest.importorskip("neural_commits_bridge.engine")
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "state"))
+    root = tmp_path / "work"
+    root.mkdir()
+    example = agent(tmp_path)
+    example.cfg.update(workdir=str(root), tool_output_max_chars=48)
+    example.items = [{"role": "user", "content": "Check input.json and write result.json."}]
+    (root / "input.json").write_text("{}")
+    external = tmp_path / "elsewhere.json"
+    external.write_text("{}")
+    client = SimpleNamespace(source=example.cfg["api_base"], model="qwen", origin="http://127.0.0.1:58010",
+                             capabilities=lambda: {"context": 8192, "tools": True, "lessons": []})
+    monkeypatch.setattr(api, "discover", lambda source, model: client)
+    created = transfer.features("", facts=("referenced-file-created",))[0]
+    with memory_transfer.turn(example):
+        example.meta["turn"] += 1
+        assert created not in example.transfer_context().split(",")
+        example.meta["turn"] += 1
+        example.meta["bash_calls"] = 1
+        output = root / "result.json"
+        output.symlink_to(external)
+        assert created not in example.transfer_context().split(",")
+        output.unlink()
+        output.write_text("{}")
+        assert created in example.transfer_context().split(",")
+        assert created in example.transfer_context().split(",")  # A request retry keeps its original decision phase.
+        example.meta["turn"] += 1
+        assert created not in example.transfer_context().split(",")
