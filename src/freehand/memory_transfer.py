@@ -311,6 +311,7 @@ def turn(agent):
             if not transfer.is_id(revision):
                 return
             details = next((row for row in info["lessons"] if row["revision"] == revision), {})
+            position_edits = details.get("position_edits", ())
             if "phases" in details:
                 value = details["phases"]
                 phases = value if isinstance(value, list) else ()
@@ -318,7 +319,11 @@ def turn(agent):
                 details = relevant[0] if len(relevant) == 1 else {}
             activation = None
             try:
-                activation = transfer.activation_fields({key: details[key] for key in ("site", "width", "peaks")})
+                summary = {key: details[key] for key in ("site", "width", "peaks")}
+                edited = next((row for row in position_edits if row.get("feature") == details.get("feature")), None)
+                if edited is not None:
+                    summary["position_edit"] = {key: edited[key] for key in ("count", "peaks")}
+                activation = transfer.activation_fields(summary)
             except (KeyError, BridgeError):
                 pass
             record("application", "applied", revision, activation)

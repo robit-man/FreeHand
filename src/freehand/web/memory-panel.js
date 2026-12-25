@@ -293,18 +293,23 @@
       row.append(header, el("p", "lede", `${run.model} · turn ${run.turn}`));
       if (run.revision) row.append(el("code", "memory-details", run.revision));
       if (run.activation) {
-        const { site, peaks, width } = run.activation;
+        const { site, width, position_edit: positions } = run.activation;
+        const peaks = (positions || run.activation).peaks;
         const peak = Math.max(...peaks.map(({ delta }) => Math.abs(delta)), Number.EPSILON);
-        const channels = benchmarkTable(["Channel", "Activation Δ", "Magnitude"], peaks.map(({ channel, delta }) => {
+        const columns = [...(positions ? ["Position"] : []), "Channel", "Activation Δ", "Magnitude"];
+        const channels = benchmarkTable(columns, peaks.map(({ channel, delta, position }) => {
           const magnitude = el("td", "memory-magnitude");
           const bar = el("meter");
           bar.max = peak;
           bar.value = Math.abs(delta);
-          bar.setAttribute("aria-label", `Channel ${channel} activation change magnitude`);
+          const label = positions ? `Prompt position ${position + 1}, channel ${channel}` : `Channel ${channel}`;
+          bar.setAttribute("aria-label", label + " activation change magnitude");
           magnitude.append(bar);
-          return [channel, el("td", tone(delta), signed(delta)), magnitude];
+          const coordinates = positions ? [position + 1, channel] : [channel];
+          return [...coordinates, el("td", tone(delta), signed(delta)), magnitude];
         }));
-        row.append(benchmarkDetails(site + ` · ${width} channels`, channels));
+        const suffix = positions ? ` · ${positions.count} prompt positions` : "";
+        row.append(benchmarkDetails(site + ` · ${width} channels` + suffix, channels));
       }
       timeline.append(row);
     }

@@ -58,6 +58,10 @@ def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch, p
         expected = {"feature": later, "site": "model.layers.22.mlp.down_proj",
                     "width": 16, "peaks": [{"channel": 5, "delta": -0.01}]}
         row["phases"] = [{"feature": entry, **{name: row[name] for name in ("site", "width", "peaks")}}, expected]
+    geometry = {"count": 5, "peaks": [{"position": 2, "channel": 12, "delta": -0.03}]}
+    row["position_edits"] = [{"feature": expected.get("feature"), **geometry}]
+    if phased:
+        row["position_edits"].insert(0, {"feature": entry, "count": 3, "peaks": []})
     monkeypatch.setattr(transfer.RuntimeClient, "capabilities",
                         lambda client: {"context": 8192, "tools": True, "lessons": [row]})
     original = example.cfg
@@ -74,6 +78,7 @@ def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch, p
         assert applied["revision"] == revision
         assert applied["activation"]["site"] == expected["site"]
         assert applied["activation"]["peaks"] == expected["peaks"]
+        assert applied["activation"]["position_edit"] == geometry
     assert example.cfg is original
     assert example.transfer_origin is None
 
@@ -170,7 +175,8 @@ def test_terminal_inspector_displays_real_engine_receipts_and_activation(monkeyp
     active = {"status": "checking_procedure", "session": "other",
               "progress": {"completed": 2, "total": 4, "arm": "text"}}
     application = {"session": "run", "revision": "a" * 64, "activation": {
-        "site": "gguf.l_last.20", "peaks": [{"channel": 4, "delta": -0.03}]}}
+        "site": "gguf.l_last.20", "peaks": [{"channel": 4, "delta": 0.02}],
+        "position_edit": {"count": 5, "peaks": [{"position": 3, "channel": 9, "delta": -0.03}]}}}
     engine = {"state": "available", "context": 262144, "approved": 0, "model": "local",
               "verification": [active, review]}
     monkeypatch.setattr(memory_inspector.memory_native, "catalog",
@@ -185,7 +191,7 @@ def test_terminal_inspector_displays_real_engine_receipts_and_activation(monkeyp
     rendered = console.export_text()
     assert "262,144 context" in rendered and "Draft incomplete" in rendered
     assert "2 of 4 evaluations completed · Text running" in rendered
-    assert "gguf.l_last.20" in rendered and "-0.03" in rendered
+    assert "gguf.l_last.20 · 5 prompt positions" in rendered and "-0.03" in rendered
 
 
 

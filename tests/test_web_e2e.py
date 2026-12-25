@@ -1245,7 +1245,8 @@ def test_neural_transfer_shows_active_comparison_progress(tmp_path, isolated_hom
                  "progress": {"completed": 0, "total": 4, "arm": "frozen"}}
         engine = {"state": "available", "model": "Qwen", "context": 262144, "approved": 0,
                   "automatic_verification": True, "verification": [check]}
-        monkeypatch.setattr(memory_transfer, "inspect", lambda **_: {"runs": [], "engine": engine})
+        runs = []
+        monkeypatch.setattr(memory_transfer, "inspect", lambda **_: {"runs": runs, "engine": engine})
         chrome_page.eval(f"void openSession({sid!r})")
         chrome_page.wait_for("view.stream?.readyState === 1")
         chrome_page.eval("document.querySelector('#memory-panel').click()")
@@ -1253,6 +1254,14 @@ def test_neural_transfer_shows_active_comparison_progress(tmp_path, isolated_hom
         chrome_page.wait_for(f"{selector}.includes('0 of 4 evaluations completed · Frozen running')")
         check["progress"] = {"completed": 2, "total": 4, "arm": "text"}
         chrome_page.wait_for(f"{selector}.includes('2 of 4 evaluations completed · Text running')")
+        runs.append({"kind": "application", "session": sid, "status": "applied", "model": "Qwen", "turn": 1,
+                     "revision": "f" * 64, "activation": {
+                         "site": "gguf.l_last.39", "width": 64, "peaks": [{"channel": 3, "delta": 0.01}],
+                         "position_edit": {"count": 5, "peaks": [{"position": 2, "channel": 9, "delta": -0.023}]},
+                     }})
+        chrome_page.wait_for(f"{selector}.includes('5 prompt positions')")
+        meter = "meter[aria-label='Prompt position 3, channel 9 activation change magnitude']"
+        assert chrome_page.eval(f"document.querySelector({meter!r}).value") == 0.023
         assert not chrome_page.exceptions
     finally:
         httpd.shutdown()

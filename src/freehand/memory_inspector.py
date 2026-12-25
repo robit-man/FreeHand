@@ -97,17 +97,27 @@ def _transfer(data: dict) -> Group:
         panels.append(_summary("Independent verification", details))
     for run in data["runs"]:
         activation = run.get("activation")
-        if not activation or not activation["peaks"]:
+        if not activation:
             continue
-        channels = Table(title=Text(clean(activation["site"])), box=None, padding=(0, 1))
+        positioned = activation.get("position_edit")
+        peaks = (positioned or activation)["peaks"]
+        if not peaks:
+            continue
+        title = clean(activation["site"])
+        if positioned:
+            title += f" · {positioned['count']} prompt positions"
+        channels = Table(title=Text(title), box=None, padding=(0, 1))
+        if positioned:
+            channels.add_column("Position", justify="right")
         channels.add_column("Channel", justify="right")
         channels.add_column("Activation Δ", justify="right")
         channels.add_column("Magnitude")
-        peak = max(abs(row["delta"]) for row in activation["peaks"])
-        for row in activation["peaks"]:
+        peak = max(abs(row["delta"]) for row in peaks)
+        for row in peaks:
             delta = row["delta"]
             width = round(16 * abs(delta) / peak) if peak else 0
-            channels.add_row(str(row["channel"]), f"{delta:+.4g}", Text("█" * width, "green" if delta > 0 else "red"))
+            coordinates = (str(row["position"] + 1), str(row["channel"])) if positioned else (str(row["channel"]),)
+            channels.add_row(*coordinates, f"{delta:+.4g}", Text("█" * width, "green" if delta > 0 else "red"))
         panels.append(_summary("Recent application", [("Session", run["session"]), ("Revision", run["revision"])]))
         panels.append(channels)
         break
