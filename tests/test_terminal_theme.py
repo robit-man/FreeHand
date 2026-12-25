@@ -142,13 +142,13 @@ def test_notifications_preserve_a_draft_and_work_while_a_picker_is_open(tmp_path
     drv = Driver(configure(tmp_path), tmp_path)
     try:
         drv.send("draft text\x1b[D")
-        wait_until(lambda: drv.app.prompt.buffer.cursor_position == 9)
+        wait_until(lambda: (drv.app.prompt.buffer.text, drv.app.prompt.buffer.cursor_position) == ("draft text", 9))
         before = drv.app.prompt.buffer.document
         drv.send("\x1b[?997;2n")
         wait_until(lambda: drv.app.renderer.theme == "light")
         assert drv.app.prompt.buffer.document == before
         drv.send("\x15\x05\x15/theme\r")
-        wait_until(lambda: drv.app.asking == "Theme")
+        wait_until(lambda: drv.app.asking == "Theme" and bool(tui._questions))
         question = tui._questions[-1]
         drv.send("\x1b[?997;1n")
         wait_until(lambda: drv.app.renderer.theme == "dark")
@@ -198,6 +198,7 @@ def test_auto_requests_fresh_background_without_blocking_or_eating_typeahead(tmp
 
 def test_repainting_history_preserves_scroll_selection_search_and_partial_stream(tmp_path, monkeypatch):
     monkeypatch.setattr(style, "_asked", ["dark"])
+    monkeypatch.delenv("NO_COLOR", raising=False)
     with create_pipe_input() as inp:
         log = tui.ScreenLog()
         console = Console(file=log, force_terminal=True, color_system="truecolor", width=100)
