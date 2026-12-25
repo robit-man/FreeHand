@@ -61,6 +61,8 @@ def _overlay(overlay: dict) -> Group:
 def _transfer_state(engine: dict) -> str:
     if engine.get("state") == "available":
         return f"{engine['model']} · {engine['context']:,} context · {engine['approved']} approved"
+    if engine.get("state") == "trial":
+        return f"{engine['model']} · {engine['context']:,} context · qualification trial"
     return {
         "bridge_unavailable": "Bridge unavailable",
         "disabled": "Disabled",

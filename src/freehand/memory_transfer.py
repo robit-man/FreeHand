@@ -313,6 +313,8 @@ def engine_status(config=None, *, history=False):
             result = {"state": "available", "model": engine.model, "binding": engine.binding,
                       "context": info["context"], "approved": info["approved"],
                       "automatic_verification": info.get("automatic_verification") is True}
+            if info.get("qualification_trial") is True:
+                return {**result, "state": "trial", "approved": 0}
             if history:
                 try:
                     result["verification"] = engine.history(scope())

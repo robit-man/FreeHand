@@ -263,6 +263,8 @@
       target.append(el("p", "lede", `${engine.model} · ${number(engine.context)} context · ${engine.approved} ${count}`));
       if (!engine.automatic_verification) target.append(el("p", "lede", "Awaiting an independent verifier."));
       verificationHistory(target, engine.verification);
+    } else if (engine?.state === "trial") {
+      target.append(el("p", "lede", `${engine.model} · ${number(engine.context)} context · qualification trial`));
     } else if (engine?.state === "observing") {
       target.append(el("p", "lede", "Recording activity. Start a compatible local engine to qualify and apply revisions."));
     } else if (engine?.state === "disabled") {

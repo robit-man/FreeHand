@@ -144,6 +144,9 @@ def test_standalone_engine_replays_offline_turn_and_serves_before_admission(tmp_
     reviewed = [{"session": example.h.name, "status": "rejected", "code": "DRAFT_INCOMPLETE"}]
     runtime.history = lambda realm: reviewed if realm == memory_transfer.scope() else []
     assert memory_transfer.inspect(config=original)["engine"]["verification"] == reviewed
+    runtime.capabilities = lambda: {"context": 262144, "approved": 1, "qualification_trial": True}
+    trial = memory_transfer.engine_status(original)
+    assert trial["state"] == "trial" and trial["approved"] == 0
 
 
 def test_terminal_inspector_displays_real_engine_receipts_and_activation(monkeypatch, tmp_path):
