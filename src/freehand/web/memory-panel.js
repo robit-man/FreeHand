@@ -282,8 +282,16 @@
       if (run.revision) row.append(el("code", "memory-details", run.revision));
       if (run.activation) {
         const { site, peaks, width } = run.activation;
-        const channels = el("ul", "memory-details");
-        channels.append(...peaks.map(({ channel, delta }) => el("li", "", `Channel ${channel} · ${delta.toPrecision(4)}`)));
+        const peak = Math.max(...peaks.map(({ delta }) => Math.abs(delta)), Number.EPSILON);
+        const channels = benchmarkTable(["Channel", "Activation Δ", "Magnitude"], peaks.map(({ channel, delta }) => {
+          const magnitude = el("td", "memory-magnitude");
+          const bar = el("meter");
+          bar.max = peak;
+          bar.value = Math.abs(delta);
+          bar.setAttribute("aria-label", `Channel ${channel} activation change magnitude`);
+          magnitude.append(bar);
+          return [channel, el("td", tone(delta), signed(delta)), magnitude];
+        }));
         row.append(benchmarkDetails(site + ` · ${width} channels`, channels));
       }
       timeline.append(row);

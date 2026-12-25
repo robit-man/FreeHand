@@ -146,6 +146,29 @@ def test_standalone_engine_replays_offline_turn_and_serves_before_admission(tmp_
     assert memory_transfer.inspect(config=original)["engine"]["verification"] == reviewed
 
 
+def test_terminal_inspector_displays_real_engine_receipts_and_activation(monkeypatch, tmp_path):
+    from rich.console import Console
+
+    from freehand import memory_inspector
+
+    review = {"status": "rejected", "session": "run", "code": "DRAFT_INCOMPLETE"}
+    application = {"session": "run", "revision": "a" * 64, "activation": {
+        "site": "gguf.l_last.20", "peaks": [{"channel": 4, "delta": -0.03}]}}
+    engine = {"state": "available", "context": 262144, "approved": 0, "model": "local", "verification": [review]}
+    monkeypatch.setattr(memory_inspector.memory_native, "catalog",
+                        lambda: {"binding": None, "revisions": [], "more": False})
+    monkeypatch.setattr(memory_inspector.memory_overlay, "snapshot", lambda: None)
+    monkeypatch.setattr(memory_transfer, "inspect", lambda **kwargs: {"engine": engine, "runs": [application]})
+    console = Console(record=True, width=110)
+    host = SimpleNamespace(cwd=tmp_path, agent=agent(tmp_path), wait=lambda _, load: (True, load()),
+                           select=lambda _, rows, **kwargs: [title for title, _ in rows].index("Behavior transfer"),
+                           renderer=SimpleNamespace(info=console.print))
+    memory_inspector.inspect_memory(host)
+    rendered = console.export_text()
+    assert "262,144 context" in rendered and "Draft incomplete" in rendered
+    assert "gguf.l_last.20" in rendered and "-0.03" in rendered
+
+
 
 def test_verified_decision_phase_changes_after_the_first_response(tmp_path, monkeypatch):
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))

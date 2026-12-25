@@ -647,8 +647,8 @@ transfer-capable bridge is installed. The conversation and tool results stay in
 Freehand's private session and trace directories. Run `freehand memory transfer`
 or open **Neural Commits** in the web interface to see this activity.
 `freehand memory status` includes a behavior-transfer status alongside the claim catalog.
-The transfer inspector shows the connected engine's recent verification decisions, including rejected revisions
-and the independently scored tool counts.
+Choose **Behavior transfer** in `/memory` or open **Neural Commits** in the browser to see the connected engine's
+verification decisions, independently scored tool counts, and the largest signed activation changes.
 Set `FREEHAND_NEURAL_TRANSFER=off` to disable capture and native transfer.
 
 Freehand discovers a compatible [standalone Neural Commits engine](https://github.com/robit-man/neural-commits)

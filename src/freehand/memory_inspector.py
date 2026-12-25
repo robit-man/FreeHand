@@ -8,7 +8,7 @@ from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 
-from freehand import hooks, memory_native, memory_overlay
+from freehand import hooks, memory_native, memory_overlay, memory_transfer
 from freehand.memory import MemoryError
 from freehand.ui import clean
 
@@ -58,8 +58,55 @@ def _overlay(overlay: dict) -> Group:
     return Group(*tables)
 
 
+def _transfer_state(engine: dict) -> str:
+    if engine.get("state") == "available":
+        return f"{engine['model']} · {engine['context']:,} context · {engine['approved']} approved"
+    return {
+        "bridge_unavailable": "Bridge unavailable",
+        "disabled": "Disabled",
+    }.get(engine.get("state"), "Recording run references")
+
+
+def _transfer(data: dict) -> Group:
+    engine = data.get("engine") or {}
+    panels = [_summary("Behavior transfer", [("Engine", _transfer_state(engine))])]
+    for review in engine.get("verification", []):
+        status = review["status"].replace("_", " ").capitalize()
+        receipt = review.get("receipt") or {}
+        details = [("Status", status), ("Session", review["session"])]
+        if revision := review.get("revision"):
+            details.append(("Revision", revision))
+        if reason := receipt.get("reason") or review.get("code"):
+            details.append(("Reason", reason.replace("_", " ").capitalize()))
+        scores = receipt.get("rows", [])
+        if scores:
+            details.append(("Cold cases", f"{len(scores)} / {receipt.get('scheduled', len(scores))}"))
+            for arm in ("frozen", "text", "native"):
+                correct = sum(row[arm]["correct"] for row in scores)
+                tools = sum(row[arm]["tool_calls"] for row in scores)
+                details.append((arm.capitalize(), f"{correct}/{len(scores)} correct · {tools} tool calls"))
+        panels.append(_summary("Independent verification", details))
+    for run in data["runs"]:
+        activation = run.get("activation")
+        if not activation or not activation["peaks"]:
+            continue
+        channels = Table(title=Text(clean(activation["site"])), box=None, padding=(0, 1))
+        channels.add_column("Channel", justify="right")
+        channels.add_column("Activation Δ", justify="right")
+        channels.add_column("Magnitude")
+        peak = max(abs(row["delta"]) for row in activation["peaks"])
+        for row in activation["peaks"]:
+            delta = row["delta"]
+            width = round(16 * abs(delta) / peak) if peak else 0
+            channels.add_row(str(row["channel"]), f"{delta:+.4g}", Text("█" * width, "green" if delta > 0 else "red"))
+        panels.append(_summary("Recent application", [("Session", run["session"]), ("Revision", run["revision"])]))
+        panels.append(channels)
+        break
+    return Group(*panels)
+
+
 def inspect_memory(host: Interactive) -> None:
-    def load() -> tuple[dict, dict | None, str, str]:
+    def load() -> tuple[dict, dict | None, dict, str, str]:
         try:
             claims, claim_error = memory_native.catalog(), ""
         except MemoryError as exc:
@@ -68,20 +115,22 @@ def inspect_memory(host: Interactive) -> None:
             overlay, overlay_error = memory_overlay.snapshot(), ""
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             overlay, overlay_error = None, str(exc)
-        return claims, overlay, claim_error, overlay_error
+        transfer = memory_transfer.inspect(config=host.agent.cfg)
+        return claims, overlay, transfer, claim_error, overlay_error
 
     while True:
         done, inspected = host.wait("Reading Neural Commits", load)
         if not done:
             return
-        catalog, overlay, claim_error, overlay_error = inspected
+        catalog, overlay, transfer, claim_error, overlay_error = inspected
         binding = catalog["binding"]
         revisions = catalog["revisions"]
         scope = hooks.workflow_scope(host.cwd, str(host.agent.cfg.get("api_base") or ""))
         claim_state = claim_error or (binding["model"] if binding else "/memory init creates a claims catalog")
         overlay_state = overlay_error or (f"{overlay['ref']} · epoch {overlay['epoch']}" if overlay
                                           else "Set FREEHAND_NEURAL_COMMITS_STORE to inspect a native overlay")
-        rows = [("Capabilities", clean(claim_state)), ("Native overlay", clean(overlay_state))]
+        rows = [("Capabilities", clean(claim_state)), ("Native overlay", clean(overlay_state)),
+                ("Behavior transfer", clean(_transfer_state(transfer.get("engine") or {})))]
         for revision in revisions:
             claim = revision["claim"]
             detail = f"{_stage(revision)} · {claim['status']} · {claim['value']}"
@@ -102,6 +151,8 @@ def inspect_memory(host: Interactive) -> None:
             host.renderer.info(_summary("Capabilities", fields))
         elif picked == 1:
             host.renderer.info(_overlay(overlay) if overlay else Text(clean(overlay_state)))
+        elif picked == 2:
+            host.renderer.info(_transfer(transfer))
         elif isinstance(picked, int):
-            host.renderer.info(_claim(revisions[picked - 2]))
+            host.renderer.info(_claim(revisions[picked - 3]))
         return

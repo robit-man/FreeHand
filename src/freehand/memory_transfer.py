@@ -325,7 +325,7 @@ def inspect(*, session_id=None, config=None):
         from neural_commits_bridge import transfer
         from neural_commits_bridge.protocol import BridgeError
     except ImportError:
-        return {"protocol": None, "scope": scope(), "runs": []}
+        return {"protocol": None, "scope": scope(), "engine": {"state": "bridge_unavailable"}, "runs": []}
     try:
         observations = transfer.Observations(_observation_root(), create=False)
         rows = observations.recent(session=session_id, limit=20)

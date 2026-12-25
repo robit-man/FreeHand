@@ -156,17 +156,23 @@ def test_neural_commits_drawer_shows_independent_transfer_results(page, monkeypa
          "native": {"correct": False, "tool_calls": 2}},
     ]}
     verification = [{"session": "reviewed-session", "status": "rejected", "revision": "a" * 64, "receipt": receipt}]
+    application = {"session": "applied-session", "kind": "application", "model": "Local model", "turn": 1,
+                   "revision": "b" * 64, "activation": {"site": "gguf.l_last.20", "width": 2048,
+                   "peaks": [{"channel": 66, "delta": -0.125}]}}
     monkeypatch.setattr(memory_transfer, "inspect", lambda **kwargs: {
-        "runs": [], "engine": {"state": "available", "model": "Local model", "context": 262144, "approved": 0,
-                               "automatic_verification": True, "verification": verification},
+        "runs": [application], "engine": {
+            "state": "available", "model": "Local model", "context": 262144, "approved": 1,
+            "automatic_verification": True, "verification": verification,
+        },
     })
     page.eval("document.getElementById('memory-panel').click()")
     page.wait_for("document.querySelector('.memory-run details summary')?.textContent === '1 of 5 cold cases evaluated'")
     assert "Revision rejected" in page.eval("document.querySelector('.memory-run').textContent")
     assert "Decisive regression" in page.eval("document.querySelector('.memory-run').textContent")
-    assert page.eval("[...document.querySelectorAll('.memory-run tbody tr')].map(row => row.textContent)") == [
+    assert page.eval("[...document.querySelector('.memory-run').querySelectorAll('tbody tr')].map(r => r.textContent)") == [
         "Frozen1/14", "Text1/13", "Native0/12",
     ]
+    assert page.eval("document.querySelector('.memory-run meter').value") == 0.125
     assert not page.exceptions
 
 
