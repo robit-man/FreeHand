@@ -552,13 +552,28 @@ def test_incomplete_chat_reply_keeps_only_complete_tool_calls():
 
 
 def test_accelerated_shell_excerpt_links_to_full_searchable_output(tmp_path):
-    from freehand import export
-    a, _ = agent(tmp_path, context_window=4096, max_output_tokens=1024)
+    from freehand import export, session
+    a, mod = agent(tmp_path / "with spaces", context_window=4096, max_output_tokens=1024)
     a.measure_context = lambda *_: 0
-    shown = a.tool_bash({"command": "printf '起點%.0s' {1..3000}; echo recoverable-tail"}, 1)
-    assert len(shown.encode()) < 1350 and "chars truncated; full output:" in shown
-    assert "recoverable-tail" in shown
+    command = "printf '起點%.0s' {1..1500}; printf '%s%s' archived- needle; printf '起點%.0s' {1..1500}"
+    shown = a.tool_bash({"command": command}, 1)
     file = a.out_path(1)
-    assert file.read_text().count("起點") == 3001
-    assert next(iter(export.search(a.h, "recoverable-tail", 1)))[0] == file
+    reference = f'"$FREEHAND_SESSION/log/outputs/{file.name}"'
+    assert len(shown.encode()) < 1350 and "chars truncated; full output:" in shown
+    assert reference in shown and str(a.h) not in shown and "archived-needle" not in shown
+    assert file.read_text().count("起點") == 3002
+    assert next(iter(export.search(a.h, "archived-needle", 1)))[0] == file
+
+    retained = [{"type": "function_call_output", "call_id": "recorded", "output": shown}]
+    branch = session.fork(a.h, items=retained)
+    copy = branch / "log" / "outputs" / file.name
+    assert copy.read_bytes() == file.read_bytes()
+    assert next(iter(export.search(branch, "archived-needle", 1)))[0] == copy
+    journal = [json.loads(line) for line in (branch / "log" / "journal.jsonl").read_text().splitlines()]
+    assert any(row.get("output") == str(copy) for row in journal)
+
+    read = {"command": f"grep -o archived-needle {reference}"}
+    for reopened in (mod.Agent(a.h), mod.Agent(branch)):
+        reopened.load_config()
+        assert reopened.tool_bash(read, 2).splitlines()[0] == "archived-needle"
 

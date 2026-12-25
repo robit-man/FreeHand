@@ -1733,8 +1733,9 @@ class Agent:
         cwd = self.cfg.get("workdir") or "/app"
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
+        archive = f'"$FREEHAND_SESSION/{outfile.relative_to(self.h).as_posix()}"'
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
-        env["FREEHAND_SESSION"] = str(self.h)
+        env["FREEHAND_SESSION"] = str(self.h.absolute())
         env["FREEHAND_ACTIVE_MODEL"] = str(self.cfg.get("model") or "")
         env["FREEHAND_ACTIVE_EFFORT"] = str(self.cfg.get("reasoning_effort") or "")
         env.pop("FREEHAND_ACCELERATED_ENDPOINT", None)
@@ -1792,7 +1793,8 @@ class Agent:
             if size <= 4_000_000:
                 raw = f.read()
             else:
-                raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
+                omitted = f"\n…[{size - 4_000_000} bytes omitted here; full output: {archive}]…\n"
+                raw = f.read(2_000_000) + omitted.encode()
                 f.seek(size - 2_000_000)
                 raw += f.read()
         text = raw.decode("utf-8", errors="replace")
@@ -1801,7 +1803,7 @@ class Agent:
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
         byte_limit = max(128, _compaction.local_input_budget(self.cfg) // 3) if self.measure_context else None
-        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile),
+        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), archive,
                                byte_limit=byte_limit)
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail

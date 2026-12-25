@@ -742,6 +742,45 @@ def find(prefix: str) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def copy_history(source: Path, target: Path, items: list[dict[str, Any]]) -> None:
+    """Keep the archived shell output referenced by the retained conversation readable in its branch."""
+    import shutil
+
+    reference = re.compile(r"\$FREEHAND_SESSION/log/outputs/(t[0-9]+_c[0-9]+\.txt)\b")
+    names = {name for item in items for name in reference.findall(json.dumps(item, ensure_ascii=False))}
+    source_output, target_output = source / "log" / "outputs", target / "log" / "outputs"
+    copied = {}
+    if names and not (source / "log").is_symlink() and not source_output.is_symlink():
+        for name in sorted(names):
+            archive = source_output / name
+            if archive.is_symlink() or not archive.is_file():
+                continue
+            target_output.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(archive, target_output / name)
+            copied[str(archive.absolute())] = str((target_output / name).absolute())
+
+    journal = source / "log" / "journal.jsonl"
+    new_journal = target / "log" / "journal.jsonl"
+    new_journal.parent.mkdir(exist_ok=True)
+    if not journal.is_file():
+        return
+    if not copied:
+        shutil.copy2(journal, new_journal)
+        return
+    with journal.open(encoding="utf-8", errors="replace") as original, new_journal.open("w", encoding="utf-8") as new:
+        for line in original:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            if isinstance(row, dict) and row.get("kind") == "tool_result" and isinstance(row.get("output"), str):
+                path = str(Path(row["output"]).absolute())
+                if path in copied:
+                    row["output"] = copied[path]
+                    line = json.dumps(row, ensure_ascii=False) + "\n"
+            new.write(line)
+
+
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
          rewind_users: int | None = None) -> Path:
     """A new session in *d*'s folder holding its conversation: the transcript (or *items*, the part of it kept),
@@ -762,9 +801,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     for name in ("images", "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
-    (new / "log").mkdir(exist_ok=True)
-    if (d / "log" / "journal.jsonl").exists():
-        shutil.copy2(d / "log" / "journal.jsonl", new / "log" / "journal.jsonl")
+    copy_history(d, new, items)
     meta = {}
     try:
         meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
