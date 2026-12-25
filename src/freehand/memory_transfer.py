@@ -311,6 +311,11 @@ def turn(agent):
             if not transfer.is_id(revision):
                 return
             details = next((row for row in info["lessons"] if row["revision"] == revision), {})
+            if "phases" in details:
+                value = details["phases"]
+                phases = value if isinstance(value, list) else ()
+                relevant = [phase for phase in phases if isinstance(phase, dict) and phase.get("feature") in keys]
+                details = relevant[0] if len(relevant) == 1 else {}
             activation = None
             try:
                 activation = transfer.activation_fields({key: details[key] for key in ("site", "width", "peaks")})

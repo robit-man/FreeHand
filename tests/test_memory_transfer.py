@@ -38,7 +38,8 @@ def test_passive_capture_links_private_host_trace(tmp_path, monkeypatch):
     assert not any("features" in row for row in runs)
 
 
-def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch):
+@pytest.mark.parametrize("phased", [False, True])
+def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch, phased):
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
     example = agent(tmp_path)
     path = Path(tmp_path) / memory_transfer.PROFILE_NAME
@@ -50,6 +51,13 @@ def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch):
     key, = transfer.features("dashboard")
     row = {"scope": memory_transfer.scope(), "requires": [[key]], "excludes": [], "revision": revision,
            "site": "model.layers.14.mlp.down_proj", "width": 16, "peaks": [{"channel": 2, "delta": 0.03}]}
+    expected = row
+    if phased:
+        entry, = transfer.features("", facts=("turn-entry",))
+        later, = transfer.features("", facts=("later-decision",))
+        expected = {"feature": later, "site": "model.layers.22.mlp.down_proj",
+                    "width": 16, "peaks": [{"channel": 5, "delta": -0.01}]}
+        row["phases"] = [{"feature": entry, **{name: row[name] for name in ("site", "width", "peaks")}}, expected]
     monkeypatch.setattr(transfer.RuntimeClient, "capabilities",
                         lambda client: {"context": 8192, "tools": True, "lessons": [row]})
     original = example.cfg
@@ -58,10 +66,14 @@ def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch):
         assert memory_transfer.inspect()["runs"] == []
         example.transfer_received("bad")
         assert memory_transfer.inspect()["runs"] == []
+        if phased:
+            example.meta["turn"] += 2
+            example.transfer_context()
         example.transfer_received(revision)
         applied, = memory_transfer.inspect()["runs"]
         assert applied["revision"] == revision
-        assert applied["activation"]["peaks"] == row["peaks"]
+        assert applied["activation"]["site"] == expected["site"]
+        assert applied["activation"]["peaks"] == expected["peaks"]
     assert example.cfg is original
     assert example.transfer_origin is None
 
