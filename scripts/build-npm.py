@@ -11,9 +11,9 @@ import subprocess
 import tempfile
 
 
-MEMORY_ARCHIVE = "vendor/neural-commits-bridge-0.4.1.tar.gz"
-MEMORY_COMMIT = "61928e82bd7bb127f257e34aaa0f74c63b51e1c7"
-MEMORY_ARCHIVE_SHA256 = "a37aabff9dbb8cbb54aa77611e9c2edddca559f12077f13f2b0e85f704d5bee1"
+MEMORY_ARCHIVE = "vendor/neural-commits-bridge-0.4.2.tar.gz"
+MEMORY_COMMIT = "debdab8080db6dcdfa1e3d7eb9823572726b0f33"
+MEMORY_ARCHIVE_SHA256 = "ddf31ae75391b0f6a64207c2e01ac991ea7365f70e2208df4c212e95e313ffd8"
 README_HEADER = "freehand-local-header.svg"
 
 
