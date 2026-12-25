@@ -579,6 +579,11 @@ is off when the working directory is your home directory.
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |
 
+Freehand saves full Bash tool output under `log/outputs/` in the session directory. When a result is shortened,
+its preview includes a shell-readable reference such as `"$FREEHAND_SESSION/log/outputs/t001_c1.txt"`.
+Use **Search saved history** in the conversation finder or `freehand sessions search SESSION QUERY` to search
+the full files.
+
 ## Prices
 
 The cost shown to you and to the model comes from a built-in table of list prices
