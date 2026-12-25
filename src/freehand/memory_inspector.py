@@ -76,6 +76,11 @@ def _transfer(data: dict) -> Group:
         status = review["status"].replace("_", " ").capitalize()
         receipt = review.get("receipt") or {}
         details = [("Status", status), ("Session", review["session"])]
+        progress = review.get("progress") or {}
+        arm, completed, total = (progress.get(key) for key in ("arm", "completed", "total"))
+        if arm in ("frozen", "text", "native") and type(completed) is int and completed >= 0:
+            limit = f" of {total}" if type(total) is int and total > completed else ""
+            details.append(("Progress", f"{completed}{limit} evaluations completed · {arm.capitalize()} running"))
         if revision := review.get("revision"):
             details.append(("Revision", revision))
         if reason := receipt.get("reason") or review.get("code"):

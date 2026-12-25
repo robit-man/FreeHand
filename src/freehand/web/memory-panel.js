@@ -236,6 +236,13 @@
       }[check.status] || cap(check.status.replaceAll("_", " "));
       header.append(el("strong", "", title), open);
       card.append(header);
+      const progress = check.progress;
+      const arm = {frozen: "Frozen", text: "Text", native: "Native"}[progress?.arm];
+      if (arm && Number.isSafeInteger(progress.completed) && progress.completed >= 0) {
+        const limit = Number.isSafeInteger(progress.total) && progress.total > progress.completed
+          ? ` of ${progress.total}` : "";
+        card.append(el("p", "lede", `${progress.completed}${limit} evaluations completed · ${arm} running`));
+      }
       if (check.revision) card.append(el("code", "memory-details", check.revision));
       const reason = check.receipt?.reason || check.code;
       if (reason) card.append(el("p", "lede", cap(reason.toLowerCase().replaceAll("_", " "))));

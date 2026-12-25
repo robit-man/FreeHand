@@ -1232,3 +1232,29 @@ def test_neural_transfer_updates_while_the_catalog_is_pending(tmp_path, isolated
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_neural_transfer_shows_active_comparison_progress(tmp_path, isolated_home, chrome_page, monkeypatch):
+    from freehand import memory_transfer
+
+    srv = FakeResponses([[say("unused")]])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    try:
+        sid = httpd.RequestHandlerClass.hub.create(tmp_path).dir.name
+        check = {"status": "checking_procedure", "session": sid,
+                 "progress": {"completed": 0, "total": 4, "arm": "frozen"}}
+        engine = {"state": "available", "model": "Qwen", "context": 262144, "approved": 0,
+                  "automatic_verification": True, "verification": [check]}
+        monkeypatch.setattr(memory_transfer, "inspect", lambda **_: {"runs": [], "engine": engine})
+        chrome_page.eval(f"void openSession({sid!r})")
+        chrome_page.wait_for("view.stream?.readyState === 1")
+        chrome_page.eval("document.querySelector('#memory-panel').click()")
+        selector = "document.querySelector('.memory-panel')?.innerText"
+        chrome_page.wait_for(f"{selector}.includes('0 of 4 evaluations completed · Frozen running')")
+        check["progress"] = {"completed": 2, "total": 4, "arm": "text"}
+        chrome_page.wait_for(f"{selector}.includes('2 of 4 evaluations completed · Text running')")
+        assert not chrome_page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()

@@ -155,9 +155,12 @@ def test_terminal_inspector_displays_real_engine_receipts_and_activation(monkeyp
     from freehand import memory_inspector
 
     review = {"status": "rejected", "session": "run", "code": "DRAFT_INCOMPLETE"}
+    active = {"status": "checking_procedure", "session": "other",
+              "progress": {"completed": 2, "total": 4, "arm": "text"}}
     application = {"session": "run", "revision": "a" * 64, "activation": {
         "site": "gguf.l_last.20", "peaks": [{"channel": 4, "delta": -0.03}]}}
-    engine = {"state": "available", "context": 262144, "approved": 0, "model": "local", "verification": [review]}
+    engine = {"state": "available", "context": 262144, "approved": 0, "model": "local",
+              "verification": [active, review]}
     monkeypatch.setattr(memory_inspector.memory_native, "catalog",
                         lambda: {"binding": None, "revisions": [], "more": False})
     monkeypatch.setattr(memory_inspector.memory_overlay, "snapshot", lambda: None)
@@ -169,6 +172,7 @@ def test_terminal_inspector_displays_real_engine_receipts_and_activation(monkeyp
     memory_inspector.inspect_memory(host)
     rendered = console.export_text()
     assert "262,144 context" in rendered and "Draft incomplete" in rendered
+    assert "2 of 4 evaluations completed · Text running" in rendered
     assert "gguf.l_last.20" in rendered and "-0.03" in rendered
 
 
