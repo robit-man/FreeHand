@@ -182,8 +182,14 @@ def turn(agent):
     first_request = (getattr(agent, "_req", None) or 0) + 1
     realm = scope()
     task = _task(agent.items)
-    facts = _facts(cfg, task)
+    start_turn = agent.meta["turn"]
+    facts = (*_facts(cfg, task), "turn-entry")
     keys = transfer.features(task, facts=facts)
+
+    def decision_features(available=()):
+        phase = "turn-entry" if agent.meta["turn"] <= start_turn + 1 else "later-decision"
+        return transfer.features(task, facts=(*_facts(cfg, task), phase), available=available)
+
     try:
         store = transfer.Observations(_observation_root())
     except (*MISSING, BridgeError):
@@ -199,6 +205,9 @@ def turn(agent):
             pass
 
     def record(kind, status, revision=None, activation=None):
+        nonlocal keys
+        if kind == "decision" and selected is None:
+            keys = decision_features()
         request = getattr(agent, "_req", None)
         data = {"kind": kind, "status": status, "session": agent.h.name, "turn": agent.meta["turn"],
                 "request": request or 0, "provider": provider, "model": model, "scope": realm,
@@ -241,10 +250,9 @@ def turn(agent):
 
         def applicability():
             nonlocal keys
-            if prerequisites:
-                keys = transfer.features(task, facts=_facts(cfg, task),
-                                         available=_available_executables(cfg, prerequisites))
+            keys = decision_features(_available_executables(cfg, prerequisites))
             return transfer.applicability(realm, keys)
+
         def fallback():
             if cfg["api_base"] == endpoint or agent.cfg is cfg:
                 return False

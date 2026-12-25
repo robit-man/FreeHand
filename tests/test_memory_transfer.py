@@ -34,7 +34,7 @@ def test_passive_capture_links_private_host_trace(tmp_path, monkeypatch):
     assert [row["kind"] for row in runs] == ["outcome", "decision"]
     assert all(row["session"] == example.h.name and row["request"] == 8 for row in runs)
     keys = example.recorded[0][1]["observation"]["features"]
-    assert transfer.features("Build the dashboard") == keys
+    assert transfer.features("Build the dashboard", facts=("turn-entry",)) == keys
     assert not any("features" in row for row in runs)
 
 
@@ -141,3 +141,27 @@ def test_standalone_engine_replays_offline_turn_and_serves_before_admission(tmp_
     assert memory_transfer.engine_status(original) == {"state": "available", "model": "qwen",
                                                         "binding": "d" * 64, "context": 262144, "approved": 0,
                                                         "automatic_verification": True}
+
+
+
+def test_verified_decision_phase_changes_after_the_first_response(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    example = agent(tmp_path)
+    snapshot = tmp_path / memory_transfer.PROFILE_NAME
+    snapshot.write_text(json.dumps({"source": example.cfg["api_base"], "model": "qwen",
+                                    "origin": "http://127.0.0.1:58010", "binding": "a" * 64}))
+    snapshot.chmod(0o600)
+    entry = transfer.features("", facts=("turn-entry",))[0]
+    later = transfer.features("", facts=("later-decision",))[0]
+    row = {"scope": memory_transfer.scope(), "requires": [[entry]], "excludes": [], "revision": "b" * 64}
+    monkeypatch.setattr(transfer.RuntimeClient, "capabilities",
+                        lambda client: {"context": 8192, "tools": True, "lessons": [row]})
+    with memory_transfer.turn(example):
+        example.meta["turn"] += 1
+        first = set(example.transfer_context().split(",")[1:])
+        assert entry in first and later not in first
+        assert transfer.matches(row, memory_transfer.scope(), first)
+        example.meta["turn"] += 1
+        next_decision = set(example.transfer_context().split(",")[1:])
+        assert later in next_decision and entry not in next_decision
+        assert not transfer.matches(row, memory_transfer.scope(), next_decision)
