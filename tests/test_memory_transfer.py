@@ -39,7 +39,8 @@ def test_passive_capture_links_private_host_trace(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("phased", [False, True])
-def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch, phased):
+@pytest.mark.parametrize("valid_geometry", [False, True])
+def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch, phased, valid_geometry):
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
     example = agent(tmp_path)
     path = Path(tmp_path) / memory_transfer.PROFILE_NAME
@@ -58,7 +59,7 @@ def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch, p
         expected = {"feature": later, "site": "model.layers.22.mlp.down_proj",
                     "width": 16, "peaks": [{"channel": 5, "delta": -0.01}]}
         row["phases"] = [{"feature": entry, **{name: row[name] for name in ("site", "width", "peaks")}}, expected]
-    geometry = {"count": 5, "peaks": [{"position": 2, "channel": 12, "delta": -0.03}]}
+    geometry = {"count": 5 if valid_geometry else 0, "peaks": [{"position": 2, "channel": 12, "delta": -0.03}]}
     row["position_edits"] = [{"feature": expected.get("feature"), **geometry}]
     if phased:
         row["position_edits"].insert(0, {"feature": entry, "count": 3, "peaks": []})
@@ -78,7 +79,10 @@ def test_pinned_matching_runtime_and_actual_application(tmp_path, monkeypatch, p
         assert applied["revision"] == revision
         assert applied["activation"]["site"] == expected["site"]
         assert applied["activation"]["peaks"] == expected["peaks"]
-        assert applied["activation"]["position_edit"] == geometry
+        if valid_geometry and hasattr(transfer, "position_edit_fields"):
+            assert applied["activation"]["position_edit"] == geometry
+        else:
+            assert "position_edit" not in applied["activation"]
     assert example.cfg is original
     assert example.transfer_origin is None
 

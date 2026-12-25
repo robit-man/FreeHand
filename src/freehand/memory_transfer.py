@@ -319,13 +319,19 @@ def turn(agent):
                 details = relevant[0] if len(relevant) == 1 else {}
             activation = None
             try:
-                summary = {key: details[key] for key in ("site", "width", "peaks")}
-                edited = next((row for row in position_edits if row.get("feature") == details.get("feature")), None)
-                if edited is not None:
-                    summary["position_edit"] = {key: edited[key] for key in ("count", "peaks")}
-                activation = transfer.activation_fields(summary)
+                activation = transfer.activation_fields({key: details[key] for key in ("site", "width", "peaks")})
             except (KeyError, BridgeError):
                 pass
+            position_fields = getattr(transfer, "position_edit_fields", None)
+            if activation is not None and position_fields is not None and isinstance(position_edits, (list, tuple)):
+                edited = next((row for row in position_edits if isinstance(row, dict)
+                               and row.get("feature") == details.get("feature")), None)
+                if edited is not None:
+                    try:
+                        geometry = {key: edited[key] for key in ("count", "peaks")}
+                        activation["position_edit"] = position_fields(geometry, activation["width"])
+                    except (KeyError, BridgeError):
+                        pass
             record("application", "applied", revision, activation)
 
         wired = {"transfer_origin": endpoint, "transfer_context": applicability,
